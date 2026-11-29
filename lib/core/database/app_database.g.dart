@@ -551,6 +551,29 @@ class $PeopleTableTable extends PeopleTable
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _voiceSamplePathMeta = const VerificationMeta(
+    'voiceSamplePath',
+  );
+  @override
+  late final GeneratedColumn<String> voiceSamplePath = GeneratedColumn<String>(
+    'voice_sample_path',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _voiceSampleDurationSecMeta =
+      const VerificationMeta('voiceSampleDurationSec');
+  @override
+  late final GeneratedColumn<int> voiceSampleDurationSec = GeneratedColumn<int>(
+    'voice_sample_duration_sec',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _isSelfMeta = const VerificationMeta('isSelf');
   @override
   late final GeneratedColumn<bool> isSelf = GeneratedColumn<bool>(
@@ -610,6 +633,8 @@ class $PeopleTableTable extends PeopleTable
     department,
     phoneWa,
     email,
+    voiceSamplePath,
+    voiceSampleDurationSec,
     isSelf,
     isActive,
     createdAt,
@@ -668,6 +693,24 @@ class $PeopleTableTable extends PeopleTable
       context.handle(
         _emailMeta,
         email.isAcceptableOrUnknown(data['email']!, _emailMeta),
+      );
+    }
+    if (data.containsKey('voice_sample_path')) {
+      context.handle(
+        _voiceSamplePathMeta,
+        voiceSamplePath.isAcceptableOrUnknown(
+          data['voice_sample_path']!,
+          _voiceSamplePathMeta,
+        ),
+      );
+    }
+    if (data.containsKey('voice_sample_duration_sec')) {
+      context.handle(
+        _voiceSampleDurationSecMeta,
+        voiceSampleDurationSec.isAcceptableOrUnknown(
+          data['voice_sample_duration_sec']!,
+          _voiceSampleDurationSecMeta,
+        ),
       );
     }
     if (data.containsKey('is_self')) {
@@ -735,6 +778,14 @@ class $PeopleTableTable extends PeopleTable
         DriftSqlType.string,
         data['${effectivePrefix}email'],
       )!,
+      voiceSamplePath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}voice_sample_path'],
+      )!,
+      voiceSampleDurationSec: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}voice_sample_duration_sec'],
+      )!,
       isSelf: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}is_self'],
@@ -768,6 +819,8 @@ class PeopleTableData extends DataClass implements Insertable<PeopleTableData> {
   final String department;
   final String phoneWa;
   final String email;
+  final String voiceSamplePath;
+  final int voiceSampleDurationSec;
   final bool isSelf;
   final bool isActive;
   final DateTime createdAt;
@@ -780,6 +833,8 @@ class PeopleTableData extends DataClass implements Insertable<PeopleTableData> {
     required this.department,
     required this.phoneWa,
     required this.email,
+    required this.voiceSamplePath,
+    required this.voiceSampleDurationSec,
     required this.isSelf,
     required this.isActive,
     required this.createdAt,
@@ -795,6 +850,8 @@ class PeopleTableData extends DataClass implements Insertable<PeopleTableData> {
     map['department'] = Variable<String>(department);
     map['phone_wa'] = Variable<String>(phoneWa);
     map['email'] = Variable<String>(email);
+    map['voice_sample_path'] = Variable<String>(voiceSamplePath);
+    map['voice_sample_duration_sec'] = Variable<int>(voiceSampleDurationSec);
     map['is_self'] = Variable<bool>(isSelf);
     map['is_active'] = Variable<bool>(isActive);
     map['created_at'] = Variable<DateTime>(createdAt);
@@ -811,6 +868,8 @@ class PeopleTableData extends DataClass implements Insertable<PeopleTableData> {
       department: Value(department),
       phoneWa: Value(phoneWa),
       email: Value(email),
+      voiceSamplePath: Value(voiceSamplePath),
+      voiceSampleDurationSec: Value(voiceSampleDurationSec),
       isSelf: Value(isSelf),
       isActive: Value(isActive),
       createdAt: Value(createdAt),
@@ -831,6 +890,10 @@ class PeopleTableData extends DataClass implements Insertable<PeopleTableData> {
       department: serializer.fromJson<String>(json['department']),
       phoneWa: serializer.fromJson<String>(json['phoneWa']),
       email: serializer.fromJson<String>(json['email']),
+      voiceSamplePath: serializer.fromJson<String>(json['voiceSamplePath']),
+      voiceSampleDurationSec: serializer.fromJson<int>(
+        json['voiceSampleDurationSec'],
+      ),
       isSelf: serializer.fromJson<bool>(json['isSelf']),
       isActive: serializer.fromJson<bool>(json['isActive']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
@@ -848,6 +911,8 @@ class PeopleTableData extends DataClass implements Insertable<PeopleTableData> {
       'department': serializer.toJson<String>(department),
       'phoneWa': serializer.toJson<String>(phoneWa),
       'email': serializer.toJson<String>(email),
+      'voiceSamplePath': serializer.toJson<String>(voiceSamplePath),
+      'voiceSampleDurationSec': serializer.toJson<int>(voiceSampleDurationSec),
       'isSelf': serializer.toJson<bool>(isSelf),
       'isActive': serializer.toJson<bool>(isActive),
       'createdAt': serializer.toJson<DateTime>(createdAt),
@@ -863,6 +928,8 @@ class PeopleTableData extends DataClass implements Insertable<PeopleTableData> {
     String? department,
     String? phoneWa,
     String? email,
+    String? voiceSamplePath,
+    int? voiceSampleDurationSec,
     bool? isSelf,
     bool? isActive,
     DateTime? createdAt,
@@ -875,6 +942,9 @@ class PeopleTableData extends DataClass implements Insertable<PeopleTableData> {
     department: department ?? this.department,
     phoneWa: phoneWa ?? this.phoneWa,
     email: email ?? this.email,
+    voiceSamplePath: voiceSamplePath ?? this.voiceSamplePath,
+    voiceSampleDurationSec:
+        voiceSampleDurationSec ?? this.voiceSampleDurationSec,
     isSelf: isSelf ?? this.isSelf,
     isActive: isActive ?? this.isActive,
     createdAt: createdAt ?? this.createdAt,
@@ -891,6 +961,12 @@ class PeopleTableData extends DataClass implements Insertable<PeopleTableData> {
           : this.department,
       phoneWa: data.phoneWa.present ? data.phoneWa.value : this.phoneWa,
       email: data.email.present ? data.email.value : this.email,
+      voiceSamplePath: data.voiceSamplePath.present
+          ? data.voiceSamplePath.value
+          : this.voiceSamplePath,
+      voiceSampleDurationSec: data.voiceSampleDurationSec.present
+          ? data.voiceSampleDurationSec.value
+          : this.voiceSampleDurationSec,
       isSelf: data.isSelf.present ? data.isSelf.value : this.isSelf,
       isActive: data.isActive.present ? data.isActive.value : this.isActive,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
@@ -908,6 +984,8 @@ class PeopleTableData extends DataClass implements Insertable<PeopleTableData> {
           ..write('department: $department, ')
           ..write('phoneWa: $phoneWa, ')
           ..write('email: $email, ')
+          ..write('voiceSamplePath: $voiceSamplePath, ')
+          ..write('voiceSampleDurationSec: $voiceSampleDurationSec, ')
           ..write('isSelf: $isSelf, ')
           ..write('isActive: $isActive, ')
           ..write('createdAt: $createdAt, ')
@@ -925,6 +1003,8 @@ class PeopleTableData extends DataClass implements Insertable<PeopleTableData> {
     department,
     phoneWa,
     email,
+    voiceSamplePath,
+    voiceSampleDurationSec,
     isSelf,
     isActive,
     createdAt,
@@ -941,6 +1021,8 @@ class PeopleTableData extends DataClass implements Insertable<PeopleTableData> {
           other.department == this.department &&
           other.phoneWa == this.phoneWa &&
           other.email == this.email &&
+          other.voiceSamplePath == this.voiceSamplePath &&
+          other.voiceSampleDurationSec == this.voiceSampleDurationSec &&
           other.isSelf == this.isSelf &&
           other.isActive == this.isActive &&
           other.createdAt == this.createdAt &&
@@ -955,6 +1037,8 @@ class PeopleTableCompanion extends UpdateCompanion<PeopleTableData> {
   final Value<String> department;
   final Value<String> phoneWa;
   final Value<String> email;
+  final Value<String> voiceSamplePath;
+  final Value<int> voiceSampleDurationSec;
   final Value<bool> isSelf;
   final Value<bool> isActive;
   final Value<DateTime> createdAt;
@@ -968,6 +1052,8 @@ class PeopleTableCompanion extends UpdateCompanion<PeopleTableData> {
     this.department = const Value.absent(),
     this.phoneWa = const Value.absent(),
     this.email = const Value.absent(),
+    this.voiceSamplePath = const Value.absent(),
+    this.voiceSampleDurationSec = const Value.absent(),
     this.isSelf = const Value.absent(),
     this.isActive = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -982,6 +1068,8 @@ class PeopleTableCompanion extends UpdateCompanion<PeopleTableData> {
     this.department = const Value.absent(),
     this.phoneWa = const Value.absent(),
     this.email = const Value.absent(),
+    this.voiceSamplePath = const Value.absent(),
+    this.voiceSampleDurationSec = const Value.absent(),
     this.isSelf = const Value.absent(),
     this.isActive = const Value.absent(),
     required DateTime createdAt,
@@ -999,6 +1087,8 @@ class PeopleTableCompanion extends UpdateCompanion<PeopleTableData> {
     Expression<String>? department,
     Expression<String>? phoneWa,
     Expression<String>? email,
+    Expression<String>? voiceSamplePath,
+    Expression<int>? voiceSampleDurationSec,
     Expression<bool>? isSelf,
     Expression<bool>? isActive,
     Expression<DateTime>? createdAt,
@@ -1013,6 +1103,9 @@ class PeopleTableCompanion extends UpdateCompanion<PeopleTableData> {
       if (department != null) 'department': department,
       if (phoneWa != null) 'phone_wa': phoneWa,
       if (email != null) 'email': email,
+      if (voiceSamplePath != null) 'voice_sample_path': voiceSamplePath,
+      if (voiceSampleDurationSec != null)
+        'voice_sample_duration_sec': voiceSampleDurationSec,
       if (isSelf != null) 'is_self': isSelf,
       if (isActive != null) 'is_active': isActive,
       if (createdAt != null) 'created_at': createdAt,
@@ -1029,6 +1122,8 @@ class PeopleTableCompanion extends UpdateCompanion<PeopleTableData> {
     Value<String>? department,
     Value<String>? phoneWa,
     Value<String>? email,
+    Value<String>? voiceSamplePath,
+    Value<int>? voiceSampleDurationSec,
     Value<bool>? isSelf,
     Value<bool>? isActive,
     Value<DateTime>? createdAt,
@@ -1043,6 +1138,9 @@ class PeopleTableCompanion extends UpdateCompanion<PeopleTableData> {
       department: department ?? this.department,
       phoneWa: phoneWa ?? this.phoneWa,
       email: email ?? this.email,
+      voiceSamplePath: voiceSamplePath ?? this.voiceSamplePath,
+      voiceSampleDurationSec:
+          voiceSampleDurationSec ?? this.voiceSampleDurationSec,
       isSelf: isSelf ?? this.isSelf,
       isActive: isActive ?? this.isActive,
       createdAt: createdAt ?? this.createdAt,
@@ -1075,6 +1173,14 @@ class PeopleTableCompanion extends UpdateCompanion<PeopleTableData> {
     if (email.present) {
       map['email'] = Variable<String>(email.value);
     }
+    if (voiceSamplePath.present) {
+      map['voice_sample_path'] = Variable<String>(voiceSamplePath.value);
+    }
+    if (voiceSampleDurationSec.present) {
+      map['voice_sample_duration_sec'] = Variable<int>(
+        voiceSampleDurationSec.value,
+      );
+    }
     if (isSelf.present) {
       map['is_self'] = Variable<bool>(isSelf.value);
     }
@@ -1103,6 +1209,8 @@ class PeopleTableCompanion extends UpdateCompanion<PeopleTableData> {
           ..write('department: $department, ')
           ..write('phoneWa: $phoneWa, ')
           ..write('email: $email, ')
+          ..write('voiceSamplePath: $voiceSamplePath, ')
+          ..write('voiceSampleDurationSec: $voiceSampleDurationSec, ')
           ..write('isSelf: $isSelf, ')
           ..write('isActive: $isActive, ')
           ..write('createdAt: $createdAt, ')
@@ -1265,6 +1373,29 @@ class $MeetingsTableTable extends MeetingsTable
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _detectedSpeakerCountMeta =
+      const VerificationMeta('detectedSpeakerCount');
+  @override
+  late final GeneratedColumn<int> detectedSpeakerCount = GeneratedColumn<int>(
+    'detected_speaker_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _speakerAnalysisJsonMeta =
+      const VerificationMeta('speakerAnalysisJson');
+  @override
+  late final GeneratedColumn<String> speakerAnalysisJson =
+      GeneratedColumn<String>(
+        'speaker_analysis_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant(''),
+      );
   static const VerificationMeta _statusMeta = const VerificationMeta('status');
   @override
   late final GeneratedColumn<String> status = GeneratedColumn<String>(
@@ -1339,6 +1470,8 @@ class $MeetingsTableTable extends MeetingsTable
     parkingLotJson,
     internalNotes,
     transcriptText,
+    detectedSpeakerCount,
+    speakerAnalysisJson,
     status,
     isConfidential,
     audioDeletedAt,
@@ -1456,6 +1589,24 @@ class $MeetingsTableTable extends MeetingsTable
         ),
       );
     }
+    if (data.containsKey('detected_speaker_count')) {
+      context.handle(
+        _detectedSpeakerCountMeta,
+        detectedSpeakerCount.isAcceptableOrUnknown(
+          data['detected_speaker_count']!,
+          _detectedSpeakerCountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('speaker_analysis_json')) {
+      context.handle(
+        _speakerAnalysisJsonMeta,
+        speakerAnalysisJson.isAcceptableOrUnknown(
+          data['speaker_analysis_json']!,
+          _speakerAnalysisJsonMeta,
+        ),
+      );
+    }
     if (data.containsKey('status')) {
       context.handle(
         _statusMeta,
@@ -1557,6 +1708,14 @@ class $MeetingsTableTable extends MeetingsTable
         DriftSqlType.string,
         data['${effectivePrefix}transcript_text'],
       )!,
+      detectedSpeakerCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}detected_speaker_count'],
+      )!,
+      speakerAnalysisJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}speaker_analysis_json'],
+      )!,
       status: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}status'],
@@ -1601,6 +1760,8 @@ class MeetingsTableData extends DataClass
   final String parkingLotJson;
   final String internalNotes;
   final String transcriptText;
+  final int detectedSpeakerCount;
+  final String speakerAnalysisJson;
   final String status;
   final bool isConfidential;
   final DateTime? audioDeletedAt;
@@ -1620,6 +1781,8 @@ class MeetingsTableData extends DataClass
     required this.parkingLotJson,
     required this.internalNotes,
     required this.transcriptText,
+    required this.detectedSpeakerCount,
+    required this.speakerAnalysisJson,
     required this.status,
     required this.isConfidential,
     this.audioDeletedAt,
@@ -1644,6 +1807,8 @@ class MeetingsTableData extends DataClass
     map['parking_lot_json'] = Variable<String>(parkingLotJson);
     map['internal_notes'] = Variable<String>(internalNotes);
     map['transcript_text'] = Variable<String>(transcriptText);
+    map['detected_speaker_count'] = Variable<int>(detectedSpeakerCount);
+    map['speaker_analysis_json'] = Variable<String>(speakerAnalysisJson);
     map['status'] = Variable<String>(status);
     map['is_confidential'] = Variable<bool>(isConfidential);
     if (!nullToAbsent || audioDeletedAt != null) {
@@ -1671,6 +1836,8 @@ class MeetingsTableData extends DataClass
       parkingLotJson: Value(parkingLotJson),
       internalNotes: Value(internalNotes),
       transcriptText: Value(transcriptText),
+      detectedSpeakerCount: Value(detectedSpeakerCount),
+      speakerAnalysisJson: Value(speakerAnalysisJson),
       status: Value(status),
       isConfidential: Value(isConfidential),
       audioDeletedAt: audioDeletedAt == null && nullToAbsent
@@ -1700,6 +1867,12 @@ class MeetingsTableData extends DataClass
       parkingLotJson: serializer.fromJson<String>(json['parkingLotJson']),
       internalNotes: serializer.fromJson<String>(json['internalNotes']),
       transcriptText: serializer.fromJson<String>(json['transcriptText']),
+      detectedSpeakerCount: serializer.fromJson<int>(
+        json['detectedSpeakerCount'],
+      ),
+      speakerAnalysisJson: serializer.fromJson<String>(
+        json['speakerAnalysisJson'],
+      ),
       status: serializer.fromJson<String>(json['status']),
       isConfidential: serializer.fromJson<bool>(json['isConfidential']),
       audioDeletedAt: serializer.fromJson<DateTime?>(json['audioDeletedAt']),
@@ -1724,6 +1897,8 @@ class MeetingsTableData extends DataClass
       'parkingLotJson': serializer.toJson<String>(parkingLotJson),
       'internalNotes': serializer.toJson<String>(internalNotes),
       'transcriptText': serializer.toJson<String>(transcriptText),
+      'detectedSpeakerCount': serializer.toJson<int>(detectedSpeakerCount),
+      'speakerAnalysisJson': serializer.toJson<String>(speakerAnalysisJson),
       'status': serializer.toJson<String>(status),
       'isConfidential': serializer.toJson<bool>(isConfidential),
       'audioDeletedAt': serializer.toJson<DateTime?>(audioDeletedAt),
@@ -1746,6 +1921,8 @@ class MeetingsTableData extends DataClass
     String? parkingLotJson,
     String? internalNotes,
     String? transcriptText,
+    int? detectedSpeakerCount,
+    String? speakerAnalysisJson,
     String? status,
     bool? isConfidential,
     Value<DateTime?> audioDeletedAt = const Value.absent(),
@@ -1765,6 +1942,8 @@ class MeetingsTableData extends DataClass
     parkingLotJson: parkingLotJson ?? this.parkingLotJson,
     internalNotes: internalNotes ?? this.internalNotes,
     transcriptText: transcriptText ?? this.transcriptText,
+    detectedSpeakerCount: detectedSpeakerCount ?? this.detectedSpeakerCount,
+    speakerAnalysisJson: speakerAnalysisJson ?? this.speakerAnalysisJson,
     status: status ?? this.status,
     isConfidential: isConfidential ?? this.isConfidential,
     audioDeletedAt: audioDeletedAt.present
@@ -1800,6 +1979,12 @@ class MeetingsTableData extends DataClass
       transcriptText: data.transcriptText.present
           ? data.transcriptText.value
           : this.transcriptText,
+      detectedSpeakerCount: data.detectedSpeakerCount.present
+          ? data.detectedSpeakerCount.value
+          : this.detectedSpeakerCount,
+      speakerAnalysisJson: data.speakerAnalysisJson.present
+          ? data.speakerAnalysisJson.value
+          : this.speakerAnalysisJson,
       status: data.status.present ? data.status.value : this.status,
       isConfidential: data.isConfidential.present
           ? data.isConfidential.value
@@ -1828,6 +2013,8 @@ class MeetingsTableData extends DataClass
           ..write('parkingLotJson: $parkingLotJson, ')
           ..write('internalNotes: $internalNotes, ')
           ..write('transcriptText: $transcriptText, ')
+          ..write('detectedSpeakerCount: $detectedSpeakerCount, ')
+          ..write('speakerAnalysisJson: $speakerAnalysisJson, ')
           ..write('status: $status, ')
           ..write('isConfidential: $isConfidential, ')
           ..write('audioDeletedAt: $audioDeletedAt, ')
@@ -1852,6 +2039,8 @@ class MeetingsTableData extends DataClass
     parkingLotJson,
     internalNotes,
     transcriptText,
+    detectedSpeakerCount,
+    speakerAnalysisJson,
     status,
     isConfidential,
     audioDeletedAt,
@@ -1875,6 +2064,8 @@ class MeetingsTableData extends DataClass
           other.parkingLotJson == this.parkingLotJson &&
           other.internalNotes == this.internalNotes &&
           other.transcriptText == this.transcriptText &&
+          other.detectedSpeakerCount == this.detectedSpeakerCount &&
+          other.speakerAnalysisJson == this.speakerAnalysisJson &&
           other.status == this.status &&
           other.isConfidential == this.isConfidential &&
           other.audioDeletedAt == this.audioDeletedAt &&
@@ -1896,6 +2087,8 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
   final Value<String> parkingLotJson;
   final Value<String> internalNotes;
   final Value<String> transcriptText;
+  final Value<int> detectedSpeakerCount;
+  final Value<String> speakerAnalysisJson;
   final Value<String> status;
   final Value<bool> isConfidential;
   final Value<DateTime?> audioDeletedAt;
@@ -1916,6 +2109,8 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     this.parkingLotJson = const Value.absent(),
     this.internalNotes = const Value.absent(),
     this.transcriptText = const Value.absent(),
+    this.detectedSpeakerCount = const Value.absent(),
+    this.speakerAnalysisJson = const Value.absent(),
     this.status = const Value.absent(),
     this.isConfidential = const Value.absent(),
     this.audioDeletedAt = const Value.absent(),
@@ -1937,6 +2132,8 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     this.parkingLotJson = const Value.absent(),
     this.internalNotes = const Value.absent(),
     this.transcriptText = const Value.absent(),
+    this.detectedSpeakerCount = const Value.absent(),
+    this.speakerAnalysisJson = const Value.absent(),
     this.status = const Value.absent(),
     this.isConfidential = const Value.absent(),
     this.audioDeletedAt = const Value.absent(),
@@ -1962,6 +2159,8 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     Expression<String>? parkingLotJson,
     Expression<String>? internalNotes,
     Expression<String>? transcriptText,
+    Expression<int>? detectedSpeakerCount,
+    Expression<String>? speakerAnalysisJson,
     Expression<String>? status,
     Expression<bool>? isConfidential,
     Expression<DateTime>? audioDeletedAt,
@@ -1983,6 +2182,10 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
       if (parkingLotJson != null) 'parking_lot_json': parkingLotJson,
       if (internalNotes != null) 'internal_notes': internalNotes,
       if (transcriptText != null) 'transcript_text': transcriptText,
+      if (detectedSpeakerCount != null)
+        'detected_speaker_count': detectedSpeakerCount,
+      if (speakerAnalysisJson != null)
+        'speaker_analysis_json': speakerAnalysisJson,
       if (status != null) 'status': status,
       if (isConfidential != null) 'is_confidential': isConfidential,
       if (audioDeletedAt != null) 'audio_deleted_at': audioDeletedAt,
@@ -2006,6 +2209,8 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     Value<String>? parkingLotJson,
     Value<String>? internalNotes,
     Value<String>? transcriptText,
+    Value<int>? detectedSpeakerCount,
+    Value<String>? speakerAnalysisJson,
     Value<String>? status,
     Value<bool>? isConfidential,
     Value<DateTime?>? audioDeletedAt,
@@ -2027,6 +2232,8 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
       parkingLotJson: parkingLotJson ?? this.parkingLotJson,
       internalNotes: internalNotes ?? this.internalNotes,
       transcriptText: transcriptText ?? this.transcriptText,
+      detectedSpeakerCount: detectedSpeakerCount ?? this.detectedSpeakerCount,
+      speakerAnalysisJson: speakerAnalysisJson ?? this.speakerAnalysisJson,
       status: status ?? this.status,
       isConfidential: isConfidential ?? this.isConfidential,
       audioDeletedAt: audioDeletedAt ?? this.audioDeletedAt,
@@ -2078,6 +2285,14 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     if (transcriptText.present) {
       map['transcript_text'] = Variable<String>(transcriptText.value);
     }
+    if (detectedSpeakerCount.present) {
+      map['detected_speaker_count'] = Variable<int>(detectedSpeakerCount.value);
+    }
+    if (speakerAnalysisJson.present) {
+      map['speaker_analysis_json'] = Variable<String>(
+        speakerAnalysisJson.value,
+      );
+    }
     if (status.present) {
       map['status'] = Variable<String>(status.value);
     }
@@ -2115,6 +2330,8 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
           ..write('parkingLotJson: $parkingLotJson, ')
           ..write('internalNotes: $internalNotes, ')
           ..write('transcriptText: $transcriptText, ')
+          ..write('detectedSpeakerCount: $detectedSpeakerCount, ')
+          ..write('speakerAnalysisJson: $speakerAnalysisJson, ')
           ..write('status: $status, ')
           ..write('isConfidential: $isConfidential, ')
           ..write('audioDeletedAt: $audioDeletedAt, ')
@@ -5527,6 +5744,8 @@ typedef $$PeopleTableTableCreateCompanionBuilder =
       Value<String> department,
       Value<String> phoneWa,
       Value<String> email,
+      Value<String> voiceSamplePath,
+      Value<int> voiceSampleDurationSec,
       Value<bool> isSelf,
       Value<bool> isActive,
       required DateTime createdAt,
@@ -5542,6 +5761,8 @@ typedef $$PeopleTableTableUpdateCompanionBuilder =
       Value<String> department,
       Value<String> phoneWa,
       Value<String> email,
+      Value<String> voiceSamplePath,
+      Value<int> voiceSampleDurationSec,
       Value<bool> isSelf,
       Value<bool> isActive,
       Value<DateTime> createdAt,
@@ -5590,6 +5811,16 @@ class $$PeopleTableTableFilterComposer
 
   ColumnFilters<String> get email => $composableBuilder(
     column: $table.email,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get voiceSamplePath => $composableBuilder(
+    column: $table.voiceSamplePath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get voiceSampleDurationSec => $composableBuilder(
+    column: $table.voiceSampleDurationSec,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -5658,6 +5889,16 @@ class $$PeopleTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get voiceSamplePath => $composableBuilder(
+    column: $table.voiceSamplePath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get voiceSampleDurationSec => $composableBuilder(
+    column: $table.voiceSampleDurationSec,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get isSelf => $composableBuilder(
     column: $table.isSelf,
     builder: (column) => ColumnOrderings(column),
@@ -5711,6 +5952,16 @@ class $$PeopleTableTableAnnotationComposer
   GeneratedColumn<String> get email =>
       $composableBuilder(column: $table.email, builder: (column) => column);
 
+  GeneratedColumn<String> get voiceSamplePath => $composableBuilder(
+    column: $table.voiceSamplePath,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get voiceSampleDurationSec => $composableBuilder(
+    column: $table.voiceSampleDurationSec,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<bool> get isSelf =>
       $composableBuilder(column: $table.isSelf, builder: (column) => column);
 
@@ -5762,6 +6013,8 @@ class $$PeopleTableTableTableManager
                 Value<String> department = const Value.absent(),
                 Value<String> phoneWa = const Value.absent(),
                 Value<String> email = const Value.absent(),
+                Value<String> voiceSamplePath = const Value.absent(),
+                Value<int> voiceSampleDurationSec = const Value.absent(),
                 Value<bool> isSelf = const Value.absent(),
                 Value<bool> isActive = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
@@ -5775,6 +6028,8 @@ class $$PeopleTableTableTableManager
                 department: department,
                 phoneWa: phoneWa,
                 email: email,
+                voiceSamplePath: voiceSamplePath,
+                voiceSampleDurationSec: voiceSampleDurationSec,
                 isSelf: isSelf,
                 isActive: isActive,
                 createdAt: createdAt,
@@ -5790,6 +6045,8 @@ class $$PeopleTableTableTableManager
                 Value<String> department = const Value.absent(),
                 Value<String> phoneWa = const Value.absent(),
                 Value<String> email = const Value.absent(),
+                Value<String> voiceSamplePath = const Value.absent(),
+                Value<int> voiceSampleDurationSec = const Value.absent(),
                 Value<bool> isSelf = const Value.absent(),
                 Value<bool> isActive = const Value.absent(),
                 required DateTime createdAt,
@@ -5803,6 +6060,8 @@ class $$PeopleTableTableTableManager
                 department: department,
                 phoneWa: phoneWa,
                 email: email,
+                voiceSamplePath: voiceSamplePath,
+                voiceSampleDurationSec: voiceSampleDurationSec,
                 isSelf: isSelf,
                 isActive: isActive,
                 createdAt: createdAt,
@@ -5858,6 +6117,8 @@ typedef $$MeetingsTableTableCreateCompanionBuilder =
       Value<String> parkingLotJson,
       Value<String> internalNotes,
       Value<String> transcriptText,
+      Value<int> detectedSpeakerCount,
+      Value<String> speakerAnalysisJson,
       Value<String> status,
       Value<bool> isConfidential,
       Value<DateTime?> audioDeletedAt,
@@ -5880,6 +6141,8 @@ typedef $$MeetingsTableTableUpdateCompanionBuilder =
       Value<String> parkingLotJson,
       Value<String> internalNotes,
       Value<String> transcriptText,
+      Value<int> detectedSpeakerCount,
+      Value<String> speakerAnalysisJson,
       Value<String> status,
       Value<bool> isConfidential,
       Value<DateTime?> audioDeletedAt,
@@ -5959,6 +6222,16 @@ class $$MeetingsTableTableFilterComposer
 
   ColumnFilters<String> get transcriptText => $composableBuilder(
     column: $table.transcriptText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get detectedSpeakerCount => $composableBuilder(
+    column: $table.detectedSpeakerCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get speakerAnalysisJson => $composableBuilder(
+    column: $table.speakerAnalysisJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -6062,6 +6335,16 @@ class $$MeetingsTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get detectedSpeakerCount => $composableBuilder(
+    column: $table.detectedSpeakerCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get speakerAnalysisJson => $composableBuilder(
+    column: $table.speakerAnalysisJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get status => $composableBuilder(
     column: $table.status,
     builder: (column) => ColumnOrderings(column),
@@ -6148,6 +6431,16 @@ class $$MeetingsTableTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get detectedSpeakerCount => $composableBuilder(
+    column: $table.detectedSpeakerCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get speakerAnalysisJson => $composableBuilder(
+    column: $table.speakerAnalysisJson,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get status =>
       $composableBuilder(column: $table.status, builder: (column) => column);
 
@@ -6216,6 +6509,8 @@ class $$MeetingsTableTableTableManager
                 Value<String> parkingLotJson = const Value.absent(),
                 Value<String> internalNotes = const Value.absent(),
                 Value<String> transcriptText = const Value.absent(),
+                Value<int> detectedSpeakerCount = const Value.absent(),
+                Value<String> speakerAnalysisJson = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<bool> isConfidential = const Value.absent(),
                 Value<DateTime?> audioDeletedAt = const Value.absent(),
@@ -6236,6 +6531,8 @@ class $$MeetingsTableTableTableManager
                 parkingLotJson: parkingLotJson,
                 internalNotes: internalNotes,
                 transcriptText: transcriptText,
+                detectedSpeakerCount: detectedSpeakerCount,
+                speakerAnalysisJson: speakerAnalysisJson,
                 status: status,
                 isConfidential: isConfidential,
                 audioDeletedAt: audioDeletedAt,
@@ -6258,6 +6555,8 @@ class $$MeetingsTableTableTableManager
                 Value<String> parkingLotJson = const Value.absent(),
                 Value<String> internalNotes = const Value.absent(),
                 Value<String> transcriptText = const Value.absent(),
+                Value<int> detectedSpeakerCount = const Value.absent(),
+                Value<String> speakerAnalysisJson = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<bool> isConfidential = const Value.absent(),
                 Value<DateTime?> audioDeletedAt = const Value.absent(),
@@ -6278,6 +6577,8 @@ class $$MeetingsTableTableTableManager
                 parkingLotJson: parkingLotJson,
                 internalNotes: internalNotes,
                 transcriptText: transcriptText,
+                detectedSpeakerCount: detectedSpeakerCount,
+                speakerAnalysisJson: speakerAnalysisJson,
                 status: status,
                 isConfidential: isConfidential,
                 audioDeletedAt: audioDeletedAt,

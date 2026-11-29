@@ -27,6 +27,8 @@ class PeopleTable extends Table {
   TextColumn get department => text().withDefault(const Constant(''))();
   TextColumn get phoneWa => text().withDefault(const Constant(''))();
   TextColumn get email => text().withDefault(const Constant(''))();
+  TextColumn get voiceSamplePath => text().withDefault(const Constant(''))();
+  IntColumn get voiceSampleDurationSec => integer().withDefault(const Constant(0))();
   BoolColumn get isSelf => boolean().withDefault(const Constant(false))();
   BoolColumn get isActive => boolean().withDefault(const Constant(true))();
   DateTimeColumn get createdAt => dateTime()();
@@ -53,6 +55,8 @@ class MeetingsTable extends Table {
   TextColumn get parkingLotJson => text().withDefault(const Constant('[]'))();
   TextColumn get internalNotes => text().withDefault(const Constant(''))();
   TextColumn get transcriptText => text().withDefault(const Constant(''))();
+  IntColumn get detectedSpeakerCount => integer().withDefault(const Constant(0))();
+  TextColumn get speakerAnalysisJson => text().withDefault(const Constant(''))();
   TextColumn get status => text().withDefault(const Constant('DRAFT'))();
   BoolColumn get isConfidential => boolean().withDefault(const Constant(false))();
   DateTimeColumn get audioDeletedAt => dateTime().nullable()();

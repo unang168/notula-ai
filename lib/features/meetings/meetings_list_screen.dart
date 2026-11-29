@@ -447,6 +447,12 @@ class _MeetingCard extends StatelessWidget {
                       label: '${item.overdueActionCount} terlambat',
                       color: AppColors.dangerAccent(context),
                     ),
+                  if (m.detectedSpeakerCount > 0)
+                    _MiniBadge(
+                      icon: Icons.record_voice_over_rounded,
+                      label: '${m.detectedSpeakerCount} peserta',
+                      color: AppColors.bodAccent(context),
+                    ),
                   if (item.audioCount > 0)
                     _MiniBadge(
                       icon: Icons.graphic_eq_rounded,

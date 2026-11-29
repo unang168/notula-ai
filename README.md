@@ -6,10 +6,10 @@
 
 ## Unduh APK (Gratis via GitHub Releases)
 
-👉 Unduh versi terbaru di **[Halaman Releases NotulaAI](https://github.com/unang168/notula-ai/releases/latest)** lalu pilih file **`NotulaAI-v1.0.1-arm64-v8a.apk`** (untuk sebagian besar HP Android modern 64-bit).
+👉 Unduh versi terbaru di **[Halaman Releases NotulaAI](https://github.com/unang168/notula-ai/releases/latest)** lalu pilih file **`NotulaAI-v1.1.0-arm64-v8a.apk`** (untuk sebagian besar HP Android modern 64-bit).
 
 ### Cara Install di HP Android
-1. Unduh file `NotulaAI-v1.0.1-arm64-v8a.apk` dari menu **Releases** di HP Android Anda.
+1. Unduh file `NotulaAI-v1.1.0-arm64-v8a.apk` dari menu **Releases** di HP Android Anda.
 2. Ketuk file APK hasil unduhan.
 3. Jika Android menampilkan peringatan keamanan, pilih **Setelan / Settings** → aktifkan **Izinkan dari sumber ini (*Install unknown apps*)** untuk browser/File Manager Anda.
 4. Ketuk **Install** dan buka **NotulaAI**.
@@ -28,9 +28,13 @@
 - **AI BYOK Fleksibel (Gemini API & 9Router):**
   - **Gemini Interactions API + Files API:** Pemrosesan audio panjang + foto whiteboard sekaligus dalam 1 panggilan multimodal dengan *structured JSON output*. File audio sementara di Gemini Files API **otomatis dihapus segera setelah ekstraksi selesai** demi menjaga kerahasiaan rapat BOD.
   - **9Router / OpenAI-Compatible:** Muat daftar model otomatis (`/v1/models`), mendukung 2 tahap (`/v1/audio/transcriptions` → `/v1/chat/completions`) maupun `input_audio` langsung.
+- **Pengenalan Suara Peserta & Analisa Pembahasan (*Speaker Diarization & Voiceprint*):**
+  - AI otomatis menghitung **jumlah peserta rapat dari perbedaan suara**, memperkirakan **porsi bicara (%)**, serta merangkum **poin pembahasan & komitmen setiap peserta** secara terpisah.
+  - Mendukung **Profil Suara (Voiceprint)** di Direktori BOD & Manager — rekam 5–10 detik atau *import* Voice Note WhatsApp mereka agar AI otomatis mengenali nama pembicara walau tidak disebut saat rapat.
+  - Pembicara yang belum dikenali (`Pembicara 3`, dst.) bisa langsung diberi nama dengan 1 ketuk, dan identitasnya otomatis diperbarui ke daftar hadir serta Action Item terkait.
 - **Review Cepat 30 Detik & Distribusi 1 Ketuk:**
   - Verifikasi PIC (dipetakan otomatis dari **Direktori BOD & Manager** termasuk panggilan/alias), tenggat waktu, serta tandai item/catatan **Privat** agar tidak pernah bocor saat di-share.
-  - **Share WhatsApp 3 Mode:** *MOM Lengkap*, *Action Items Saja*, atau *Dikelompokkan per PIC*.
+  - **Share WhatsApp 4 Mode:** *MOM Lengkap*, *Action Items Saja*, *Per PIC*, atau *Per Suara/Pembicara*.
   - **Export PDF Formal A4:** Dilengkapi kop perusahaan, kode dokumen otomatis (`MOM/YYYY/MM/NNN`), lencana *Konfidensial*, daftar peserta, tabel keputusan, tabel Action Plan berstatus warna, dan blok tanda tangan penyusun.
 - **Accountability & Anti-Lupa Engine:**
   - **Action Tracker:** Pisahkan `Tugas Saya` vs `Delegasi (PIC Lain)` vs `Terlambat (Overdue)`, kelompokkan per PIC, geser kanan untuk tandai selesai, serta export deadline ke Kalender (`.ics`).

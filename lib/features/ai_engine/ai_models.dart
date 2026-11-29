@@ -103,6 +103,177 @@ class ExtractedActionItem {
   }
 }
 
+class SpeakerContribution {
+  const SpeakerContribution({
+    required this.speakerLabel,
+    this.matchedPersonName = '',
+    this.matchedPersonId,
+    this.department = '',
+    this.matchConfidence = 'LOW', // HIGH | MEDIUM | LOW
+    this.voiceCharacteristics = '',
+    this.talkSharePercent = 0,
+    this.keyPoints = const [],
+    this.stancesOrCommitments = '',
+  });
+
+  final String speakerLabel;
+  final String matchedPersonName;
+  final String? matchedPersonId;
+  final String department;
+  final String matchConfidence;
+  final String voiceCharacteristics;
+  final int talkSharePercent;
+  final List<String> keyPoints;
+  final String stancesOrCommitments;
+
+  String get displayName =>
+      matchedPersonName.trim().isNotEmpty ? matchedPersonName.trim() : speakerLabel;
+
+  bool get isIdentified => matchedPersonName.trim().isNotEmpty;
+
+  SpeakerContribution copyWith({
+    String? speakerLabel,
+    String? matchedPersonName,
+    String? matchedPersonId,
+    String? department,
+    String? matchConfidence,
+    String? voiceCharacteristics,
+    int? talkSharePercent,
+    List<String>? keyPoints,
+    String? stancesOrCommitments,
+  }) {
+    return SpeakerContribution(
+      speakerLabel: speakerLabel ?? this.speakerLabel,
+      matchedPersonName: matchedPersonName ?? this.matchedPersonName,
+      matchedPersonId: matchedPersonId ?? this.matchedPersonId,
+      department: department ?? this.department,
+      matchConfidence: matchConfidence ?? this.matchConfidence,
+      voiceCharacteristics: voiceCharacteristics ?? this.voiceCharacteristics,
+      talkSharePercent: talkSharePercent ?? this.talkSharePercent,
+      keyPoints: keyPoints ?? this.keyPoints,
+      stancesOrCommitments: stancesOrCommitments ?? this.stancesOrCommitments,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'speaker_label': speakerLabel,
+        'matched_person_name': matchedPersonName,
+        if (matchedPersonId != null) 'matched_person_id': matchedPersonId,
+        'department': department,
+        'match_confidence': matchConfidence,
+        'voice_characteristics': voiceCharacteristics,
+        'estimated_talk_share_percent': talkSharePercent,
+        'key_points': keyPoints,
+        'stances_or_commitments': stancesOrCommitments,
+      };
+
+  static SpeakerContribution? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final label = (raw['speaker_label'] ?? raw['speaker'] ?? '').toString().trim();
+    final matched =
+        (raw['matched_person_name'] ?? raw['person_name'] ?? '').toString().trim();
+    if (label.isEmpty && matched.isEmpty) return null;
+
+    final confRaw = (raw['match_confidence'] ?? 'LOW').toString().toUpperCase();
+    final conf = const {'HIGH', 'MEDIUM', 'LOW'}.contains(confRaw)
+        ? confRaw
+        : (matched.isNotEmpty ? 'MEDIUM' : 'LOW');
+
+    final shareRaw = raw['estimated_talk_share_percent'] ?? raw['talk_share_percent'];
+    final share = switch (shareRaw) {
+      num n => n.round().clamp(0, 100),
+      String s => (double.tryParse(s)?.round() ?? 0).clamp(0, 100),
+      _ => 0,
+    };
+
+    final points = <String>[];
+    final rawPoints = raw['key_points'] ?? raw['discussion_points'];
+    if (rawPoints is List) {
+      for (final p in rawPoints) {
+        final t = p.toString().trim();
+        if (t.isNotEmpty) points.add(t);
+      }
+    }
+
+    return SpeakerContribution(
+      speakerLabel: label.isNotEmpty ? label : matched,
+      matchedPersonName: matched,
+      matchedPersonId: raw['matched_person_id']?.toString(),
+      department: (raw['department'] ?? '').toString().trim(),
+      matchConfidence: conf,
+      voiceCharacteristics:
+          (raw['voice_characteristics'] ?? '').toString().trim(),
+      talkSharePercent: share,
+      keyPoints: points,
+      stancesOrCommitments:
+          (raw['stances_or_commitments'] ?? raw['commitments'] ?? '')
+              .toString()
+              .trim(),
+    );
+  }
+}
+
+class SpeakerAnalysisResult {
+  const SpeakerAnalysisResult({
+    required this.estimatedParticipantCount,
+    this.detectionNote = '',
+    this.speakers = const [],
+  });
+
+  final int estimatedParticipantCount;
+  final String detectionNote;
+  final List<SpeakerContribution> speakers;
+
+  bool get hasData => estimatedParticipantCount > 0 || speakers.isNotEmpty;
+
+  int get effectiveCount => estimatedParticipantCount > 0
+      ? estimatedParticipantCount
+      : speakers.length;
+
+  Map<String, dynamic> toJson() => {
+        'estimated_participant_count': effectiveCount,
+        'detection_note': detectionNote,
+        'speakers': speakers.map((s) => s.toJson()).toList(),
+      };
+
+  String toJsonString() => jsonEncode(toJson());
+
+  static SpeakerAnalysisResult? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final speakers = <SpeakerContribution>[];
+    final rawSpeakers = raw['speakers'];
+    if (rawSpeakers is List) {
+      for (final item in rawSpeakers) {
+        final parsed = SpeakerContribution.fromJson(item);
+        if (parsed != null) speakers.add(parsed);
+      }
+    }
+    final rawCount = raw['estimated_participant_count'];
+    final parsedCount = switch (rawCount) {
+      num n => n.round(),
+      String s => int.tryParse(s) ?? 0,
+      _ => 0,
+    };
+    final count = parsedCount > 0 ? parsedCount : speakers.length;
+    final note = (raw['detection_note'] ?? '').toString().trim();
+    if (count == 0 && speakers.isEmpty && note.isEmpty) return null;
+    return SpeakerAnalysisResult(
+      estimatedParticipantCount: count,
+      detectionNote: note,
+      speakers: speakers,
+    );
+  }
+
+  static SpeakerAnalysisResult? tryParseJsonString(String raw) {
+    if (raw.trim().isEmpty) return null;
+    try {
+      return fromJson(jsonDecode(raw));
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 class ExtractedMomResult {
   const ExtractedMomResult({
     required this.suggestedTitle,
@@ -113,6 +284,7 @@ class ExtractedMomResult {
     required this.risksAndBlockers,
     required this.parkingLot,
     required this.transcriptClean,
+    this.speakerAnalysis,
   });
 
   final String suggestedTitle;
@@ -123,6 +295,7 @@ class ExtractedMomResult {
   final List<String> risksAndBlockers;
   final List<String> parkingLot;
   final String transcriptClean;
+  final SpeakerAnalysisResult? speakerAnalysis;
 
   static ExtractedMomResult parseFromModelText(
     String rawText, {
@@ -211,6 +384,10 @@ class ExtractedMomResult {
           .toList();
     }
 
+    final speakerAnalysis = SpeakerAnalysisResult.fromJson(
+      jsonMap['speaker_analysis'],
+    );
+
     return ExtractedMomResult(
       suggestedTitle: title.isEmpty ? fallbackTitle : title,
       meetingCategory: category,
@@ -222,6 +399,7 @@ class ExtractedMomResult {
       ),
       parkingLot: readStrings(jsonMap['parking_lot']),
       transcriptClean: transcript,
+      speakerAnalysis: speakerAnalysis,
     );
   }
 
@@ -262,6 +440,41 @@ class MomJsonSchemas {
         'enum': ['BOD', 'CROSS_DEPT', 'INTERNAL', 'ONE_ON_ONE'],
       },
       'executive_summary': {'type': 'string'},
+      'speaker_analysis': {
+        'type': 'object',
+        'properties': {
+          'estimated_participant_count': {'type': 'integer'},
+          'detection_note': {'type': 'string'},
+          'speakers': {
+            'type': 'array',
+            'items': {
+              'type': 'object',
+              'properties': {
+                'speaker_label': {'type': 'string'},
+                'matched_person_name': {'type': 'string'},
+                'department': {'type': 'string'},
+                'match_confidence': {
+                  'type': 'string',
+                  'enum': ['HIGH', 'MEDIUM', 'LOW'],
+                },
+                'voice_characteristics': {'type': 'string'},
+                'estimated_talk_share_percent': {'type': 'integer'},
+                'key_points': {
+                  'type': 'array',
+                  'items': {'type': 'string'},
+                },
+                'stances_or_commitments': {'type': 'string'},
+              },
+              'required': [
+                'speaker_label',
+                'estimated_talk_share_percent',
+                'key_points',
+              ],
+            },
+          },
+        },
+        'required': ['estimated_participant_count', 'speakers'],
+      },
       'key_decisions': {
         'type': 'array',
         'items': {
@@ -306,6 +519,7 @@ class MomJsonSchemas {
     'required': [
       'suggested_title',
       'executive_summary',
+      'speaker_analysis',
       'key_decisions',
       'action_items',
     ],

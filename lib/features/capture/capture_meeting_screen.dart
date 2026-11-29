@@ -505,6 +505,7 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
             templateType: _templateType,
             captureMode: _mode,
             directoryPeople: directory,
+            selectedParticipantIds: _selectedParticipantIds.toList(),
             bookmarks: detail.bookmarks,
             audioMedia: audioMedia,
             imageMedia: imageMedia,
@@ -514,10 +515,39 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
             },
           );
 
-      setState(() => _processingStep = 'Memetakan PIC & menjadwalkan pengingat...');
+      setState(() => _processingStep = 'Memetakan suara peserta, PIC & pengingat...');
+
+      // Enrich speaker analysis against Directory contacts
+      SpeakerAnalysisResult? enrichedSpeakers = extracted.speakerAnalysis;
+      final autoMatchedParticipantIds = <String>{..._selectedParticipantIds};
+      if (enrichedSpeakers != null) {
+        final updatedList = enrichedSpeakers.speakers.map((s) {
+          final matchName = s.matchedPersonName.isNotEmpty
+              ? s.matchedPersonName
+              : s.speakerLabel;
+          final matched = db.matchPersonByName(matchName, directory);
+          if (matched != null) {
+            autoMatchedParticipantIds.add(matched.id);
+            return s.copyWith(
+              matchedPersonName: matched.name,
+              matchedPersonId: matched.id,
+              department: s.department.isNotEmpty
+                  ? s.department
+                  : matched.department,
+            );
+          }
+          return s;
+        }).toList();
+        enrichedSpeakers = SpeakerAnalysisResult(
+          estimatedParticipantCount: enrichedSpeakers.effectiveCount,
+          detectionNote: enrichedSpeakers.detectionNote,
+          speakers: updatedList,
+        );
+      }
 
       final mappedActions = extracted.actionItems.map((item) {
         final matched = db.matchPersonByName(item.picName, directory);
+        if (matched != null) autoMatchedParticipantIds.add(matched.id);
         final isMine = item.isMyTask || (matched?.isSelf == true);
         return (
           title: item.title,
@@ -543,6 +573,9 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
         risks: extracted.risksAndBlockers,
         parkingLot: extracted.parkingLot,
         transcriptClean: extracted.transcriptClean,
+        detectedSpeakerCount: enrichedSpeakers?.effectiveCount ?? 0,
+        speakerAnalysisJson: enrichedSpeakers?.toJsonString() ?? '',
+        autoMatchedParticipantIds: autoMatchedParticipantIds.toList(),
         decisions: extracted.decisions
             .map((d) => (content: d.content, timestampHint: d.timestampHint))
             .toList(),

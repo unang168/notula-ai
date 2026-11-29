@@ -21,6 +21,9 @@ void main() {
       parkingLotJson: '["Review KPI 2027"]',
       internalNotes: 'Catatan rahasia manager',
       transcriptText: '',
+      detectedSpeakerCount: 3,
+      speakerAnalysisJson:
+          '{"estimated_participant_count":3,"speakers":[{"speaker_label":"Pembicara 1","matched_person_name":"Ratna Wijaya","department":"Finance","estimated_talk_share_percent":50,"key_points":["Target efisiensi 12% mulai Desember"],"stances_or_commitments":"Menyetujui plafon anggaran"}]}',
       status: 'FINAL',
       isConfidential: true,
       createdAt: now,
@@ -37,6 +40,8 @@ void main() {
           department: 'Finance',
           phoneWa: '08123456789',
           email: '',
+          voiceSamplePath: '',
+          voiceSampleDurationSec: 0,
           isSelf: false,
           isActive: true,
           createdAt: now,

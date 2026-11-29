@@ -9,6 +9,7 @@ import 'package:notula_ai/core/providers/app_providers.dart';
 import 'package:notula_ai/core/theme/app_theme.dart';
 import 'package:notula_ai/core/utils/formatters.dart';
 import 'package:notula_ai/features/actions/follow_up_sheet.dart';
+import 'package:notula_ai/features/ai_engine/ai_models.dart';
 import 'package:notula_ai/features/export/mom_export_service.dart';
 
 class MeetingDetailScreen extends ConsumerStatefulWidget {
@@ -100,6 +101,8 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
             templateType: bundle.meeting.templateType,
             captureMode: bundle.meeting.captureMode,
             directoryPeople: directory,
+            selectedParticipantIds:
+                bundle.participants.map((p) => p.id).toList(),
             bookmarks: bundle.bookmarks,
             audioMedia: audios,
             imageMedia: images,
@@ -109,8 +112,38 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
             },
           );
 
+      SpeakerAnalysisResult? enrichedSpeakers = extracted.speakerAnalysis;
+      final autoMatchedIds = <String>{
+        ...bundle.participants.map((p) => p.id),
+      };
+      if (enrichedSpeakers != null) {
+        final updatedList = enrichedSpeakers.speakers.map((s) {
+          final matchName = s.matchedPersonName.isNotEmpty
+              ? s.matchedPersonName
+              : s.speakerLabel;
+          final matched = db.matchPersonByName(matchName, directory);
+          if (matched != null) {
+            autoMatchedIds.add(matched.id);
+            return s.copyWith(
+              matchedPersonName: matched.name,
+              matchedPersonId: matched.id,
+              department: s.department.isNotEmpty
+                  ? s.department
+                  : matched.department,
+            );
+          }
+          return s;
+        }).toList();
+        enrichedSpeakers = SpeakerAnalysisResult(
+          estimatedParticipantCount: enrichedSpeakers.effectiveCount,
+          detectionNote: enrichedSpeakers.detectionNote,
+          speakers: updatedList,
+        );
+      }
+
       final mappedActions = extracted.actionItems.map((item) {
         final matched = db.matchPersonByName(item.picName, directory);
+        if (matched != null) autoMatchedIds.add(matched.id);
         return (
           title: item.title,
           detail: item.detail,
@@ -133,6 +166,9 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
         risks: extracted.risksAndBlockers,
         parkingLot: extracted.parkingLot,
         transcriptClean: extracted.transcriptClean,
+        detectedSpeakerCount: enrichedSpeakers?.effectiveCount ?? 0,
+        speakerAnalysisJson: enrichedSpeakers?.toJsonString() ?? '',
+        autoMatchedParticipantIds: autoMatchedIds.toList(),
         decisions: extracted.decisions
             .map((d) => (content: d.content, timestampHint: d.timestampHint))
             .toList(),
@@ -218,24 +254,31 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                     style: TextStyle(fontSize: 12),
                   ),
                   const SizedBox(height: 12),
-                  SegmentedButton<WhatsAppMomFormat>(
-                    segments: const [
-                      ButtonSegment(
-                        value: WhatsAppMomFormat.fullMom,
-                        label: Text('MOM Lengkap'),
-                      ),
-                      ButtonSegment(
-                        value: WhatsAppMomFormat.actionsOnly,
-                        label: Text('Action Saja'),
-                      ),
-                      ButtonSegment(
-                        value: WhatsAppMomFormat.groupedByPic,
-                        label: Text('Per PIC'),
-                      ),
-                    ],
-                    selected: {mode},
-                    onSelectionChanged: (v) =>
-                        setModalState(() => mode = v.first),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SegmentedButton<WhatsAppMomFormat>(
+                      segments: const [
+                        ButtonSegment(
+                          value: WhatsAppMomFormat.fullMom,
+                          label: Text('Lengkap'),
+                        ),
+                        ButtonSegment(
+                          value: WhatsAppMomFormat.actionsOnly,
+                          label: Text('Action'),
+                        ),
+                        ButtonSegment(
+                          value: WhatsAppMomFormat.groupedByPic,
+                          label: Text('Per PIC'),
+                        ),
+                        ButtonSegment(
+                          value: WhatsAppMomFormat.perSpeaker,
+                          label: Text('Per Suara'),
+                        ),
+                      ],
+                      selected: {mode},
+                      onSelectionChanged: (v) =>
+                          setModalState(() => mode = v.first),
+                    ),
                   ),
                   const SizedBox(height: 12),
                   Expanded(
@@ -737,6 +780,155 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
     }
   }
 
+  Future<void> _relabelSpeakerDialog(
+    MeetingDetailBundle bundle,
+    SpeakerAnalysisResult analysis,
+    int speakerIndex,
+  ) async {
+    final people = await ref.read(databaseProvider).getAllActivePeople();
+    if (!mounted) return;
+    final target = analysis.speakers[speakerIndex];
+    final nameCtrl = TextEditingController(text: target.displayName);
+    final deptCtrl = TextEditingController(text: target.department);
+    String? selectedPersonId = target.matchedPersonId;
+    bool isSelf = false;
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            0,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Identifikasi Pembicara (${target.speakerLabel})',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              if (target.voiceCharacteristics.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Ciri suara: ${target.voiceCharacteristics}',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              if (people.isNotEmpty)
+                DropdownButtonFormField<String?>(
+                  initialValue: people.any((p) => p.id == selectedPersonId)
+                      ? selectedPersonId
+                      : null,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Cocokkan ke Kontak Direktori',
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Tulis nama manual di bawah'),
+                    ),
+                    ...people.map(
+                      (p) => DropdownMenuItem<String?>(
+                        value: p.id,
+                        child: Text(
+                          '${p.name}${p.department.isNotEmpty ? ' (${p.department})' : ''}${p.isSelf ? ' • Saya' : ''}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                  onChanged: (val) {
+                    setModalState(() {
+                      selectedPersonId = val;
+                      final p = people.where((x) => x.id == val).firstOrNull;
+                      if (p != null) {
+                        nameCtrl.text = p.name;
+                        deptCtrl.text = p.department;
+                        isSelf = p.isSelf;
+                      }
+                    });
+                  },
+                ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nama Pembicara',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: deptCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Departemen',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Simpan Identitas Pembicara'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (saved == true && nameCtrl.text.trim().isNotEmpty) {
+      final newName = nameCtrl.text.trim();
+      final newDept = deptCtrl.text.trim();
+      final updatedSpeakers = List<SpeakerContribution>.from(analysis.speakers);
+      updatedSpeakers[speakerIndex] = target.copyWith(
+        matchedPersonName: newName,
+        matchedPersonId: selectedPersonId,
+        department: newDept,
+        matchConfidence: 'HIGH',
+      );
+      final updatedAnalysis = SpeakerAnalysisResult(
+        estimatedParticipantCount: analysis.effectiveCount,
+        detectionNote: analysis.detectionNote,
+        speakers: updatedSpeakers,
+      );
+      await ref.read(databaseProvider).relabelDetectedSpeaker(
+            meetingId: bundle.meeting.id,
+            oldSpeakerLabel: target.displayName,
+            updatedSpeakerAnalysisJson: updatedAnalysis.toJsonString(),
+            newDisplayName: newName,
+            personId: selectedPersonId,
+            department: newDept,
+            isSelf: isSelf,
+          );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final detailAsync = ref.watch(meetingDetailProvider(widget.meetingId));
@@ -760,6 +952,8 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
         final m = bundle.meeting;
         final risks = AppDatabase.decodeStringList(m.risksJson);
         final parking = AppDatabase.decodeStringList(m.parkingLotJson);
+        final speakerAnalysis =
+            SpeakerAnalysisResult.tryParseJsonString(m.speakerAnalysisJson);
         final audios =
             bundle.media.where((e) => e.mediaType == 'AUDIO').toList();
         final images =
@@ -1021,6 +1215,19 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                       ),
                     ),
                   ),
+
+                  // Speaker Voice Analysis & Per-Participant Discussion Card
+                  if (speakerAnalysis != null && speakerAnalysis.hasData) ...[
+                    const SizedBox(height: 14),
+                    _SpeakerAnalysisCard(
+                      analysis: speakerAnalysis,
+                      onIdentifySpeaker: (idx) => _relabelSpeakerDialog(
+                        bundle,
+                        speakerAnalysis,
+                        idx,
+                      ),
+                    ),
+                  ],
 
                   // Audio Player + Bookmarks Jump Bar
                   if (audios.isNotEmpty) ...[
@@ -1652,6 +1859,311 @@ class _ChipTag extends StatelessWidget {
           color: color,
           fontSize: 11,
           fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+}
+
+class _SpeakerAnalysisCard extends StatelessWidget {
+  const _SpeakerAnalysisCard({
+    required this.analysis,
+    required this.onIdentifySpeaker,
+  });
+
+  final SpeakerAnalysisResult analysis;
+  final void Function(int speakerIndex) onIdentifySpeaker;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = [
+      AppColors.primaryAccent(context),
+      AppColors.bodAccent(context),
+      AppColors.tealAccent(context),
+      AppColors.warningAccent(context),
+      AppColors.dangerAccent(context),
+      AppColors.successAccent(context),
+    ];
+    final totalShare = analysis.speakers.fold<int>(
+      0,
+      (sum, s) => sum + (s.talkSharePercent > 0 ? s.talkSharePercent : 1),
+    );
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.record_voice_over_rounded,
+                  color: AppColors.bodAccent(context),
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Analisa Suara & Pembahasan Peserta',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.bodAccent(context).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '${analysis.effectiveCount} Peserta',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.bodAccent(context),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (analysis.detectionNote.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                analysis.detectionNote,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            if (analysis.speakers.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SizedBox(
+                  height: 10,
+                  child: Row(
+                    children: analysis.speakers.asMap().entries.map((entry) {
+                      final color = palette[entry.key % palette.length];
+                      final weight = entry.value.talkSharePercent > 0
+                          ? entry.value.talkSharePercent
+                          : (100 ~/ analysis.speakers.length).clamp(1, 100);
+                      return Expanded(
+                        flex: weight,
+                        child: Container(
+                          color: color,
+                          margin: EdgeInsets.only(
+                            right: entry.key < analysis.speakers.length - 1
+                                ? 1.5
+                                : 0,
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                children: analysis.speakers.asMap().entries.map((entry) {
+                  final color = palette[entry.key % palette.length];
+                  final s = entry.value;
+                  final pct = s.talkSharePercent > 0
+                      ? s.talkSharePercent
+                      : (totalShare > 0
+                          ? (100 / analysis.speakers.length).round()
+                          : 0);
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${s.displayName} ($pct%)',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  );
+                }).toList(),
+              ),
+              const Divider(height: 20),
+              ...analysis.speakers.asMap().entries.map((entry) {
+                final idx = entry.key;
+                final s = entry.value;
+                final color = palette[idx % palette.length];
+                final confLabel = switch (s.matchConfidence) {
+                  'HIGH' => 'Teridentifikasi',
+                  'MEDIUM' => 'Dugaan Nama',
+                  _ => 'Ketuk beri nama',
+                };
+                final confColor = switch (s.matchConfidence) {
+                  'HIGH' => AppColors.successAccent(context),
+                  'MEDIUM' => AppColors.warningAccent(context),
+                  _ => AppColors.infoAccent(context),
+                };
+
+                return Padding(
+                  padding: EdgeInsets.only(
+                    bottom: idx < analysis.speakers.length - 1 ? 10 : 0,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHighest
+                          .withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: color.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 15,
+                              backgroundColor: color.withValues(alpha: 0.18),
+                              child: Text(
+                                s.displayName.isNotEmpty
+                                    ? s.displayName[0].toUpperCase()
+                                    : '${idx + 1}',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12,
+                                  color: color,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${s.displayName}${s.department.isNotEmpty ? ' • ${s.department}' : ''}',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                  if (s.voiceCharacteristics.isNotEmpty)
+                                    Text(
+                                      s.voiceCharacteristics,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            InkWell(
+                              onTap: () => onIdentifySpeaker(idx),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: confColor.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      confLabel,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: confColor,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Icon(
+                                      Icons.edit_outlined,
+                                      size: 12,
+                                      color: confColor,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (s.keyPoints.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          ...s.keyPoints.map(
+                            (pt) => Padding(
+                              padding: const EdgeInsets.only(bottom: 3),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '• ',
+                                    style: TextStyle(
+                                      color: color,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      pt,
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (s.stancesOrCommitments.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Komitmen/Sikap: ${s.stancesOrCommitments}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontStyle: FontStyle.italic,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              }),
+            ],
+          ],
         ),
       ),
     );

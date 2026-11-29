@@ -115,6 +115,7 @@ class MomAiOrchestrator {
     required String templateType,
     required String captureMode,
     required List<PeopleTableData> directoryPeople,
+    List<String> selectedParticipantIds = const [],
     List<MeetingBookmarksTableData> bookmarks = const [],
     List<MeetingMediaTableData> audioMedia = const [],
     List<MeetingMediaTableData> imageMedia = const [],
@@ -128,6 +129,11 @@ class MomAiOrchestrator {
       );
     }
 
+    final voiceRefs = await _loadVoiceReferenceSamples(
+      directoryPeople: directoryPeople,
+      selectedParticipantIds: selectedParticipantIds,
+    );
+
     final systemPrompt = _buildMomSystemInstruction(templateType);
     final textPrompt = _buildMomUserPrompt(
       heldAt: heldAt,
@@ -135,6 +141,7 @@ class MomAiOrchestrator {
       templateType: templateType,
       captureMode: captureMode,
       directoryPeople: directoryPeople,
+      voiceRefNames: voiceRefs.map((v) => v.person.name).toList(),
       bookmarks: bookmarks,
       manualNotes: manualNotes,
     );
@@ -144,6 +151,7 @@ class MomAiOrchestrator {
         config: config,
         systemPrompt: systemPrompt,
         textPrompt: textPrompt,
+        voiceRefs: voiceRefs,
         audioMedia: audioMedia,
         imageMedia: imageMedia,
         fallbackTitle: initialTitle,
@@ -156,6 +164,7 @@ class MomAiOrchestrator {
       config: config,
       systemPrompt: systemPrompt,
       textPrompt: textPrompt,
+      voiceRefs: voiceRefs,
       audioMedia: audioMedia,
       imageMedia: imageMedia,
       fallbackTitle: initialTitle,
@@ -164,10 +173,55 @@ class MomAiOrchestrator {
     );
   }
 
+  /// Loads up to 8 short reference voice clips (max 650 KB each) from Directory
+  /// contacts so multimodal AI can match speakers by voiceprint timbre.
+  Future<List<({PeopleTableData person, Uint8List bytes, String mimeType})>>
+      _loadVoiceReferenceSamples({
+    required List<PeopleTableData> directoryPeople,
+    required List<String> selectedParticipantIds,
+  }) async {
+    final selectedSet = selectedParticipantIds.toSet();
+    final withSamples = directoryPeople
+        .where((p) => p.voiceSamplePath.trim().isNotEmpty)
+        .toList()
+      ..sort((a, b) {
+        final aSel = selectedSet.contains(a.id) ? 0 : 1;
+        final bSel = selectedSet.contains(b.id) ? 0 : 1;
+        if (aSel != bSel) return aSel.compareTo(bSel);
+        if (a.isSelf != b.isSelf) return a.isSelf ? -1 : 1;
+        final aBod = a.role == 'BOD' ? 0 : 1;
+        final bBod = b.role == 'BOD' ? 0 : 1;
+        return aBod.compareTo(bBod);
+      });
+
+    final refs =
+        <({PeopleTableData person, Uint8List bytes, String mimeType})>[];
+    for (final p in withSamples.take(8)) {
+      try {
+        final f = File(p.voiceSamplePath);
+        if (!await f.exists()) continue;
+        final len = await f.length();
+        if (len <= 0 || len > 700 * 1024) continue;
+        final ext = f.path.split('.').last.toLowerCase();
+        final mime = switch (ext) {
+          'mp3' => 'audio/mp3',
+          'wav' => 'audio/wav',
+          'ogg' || 'opus' => 'audio/ogg',
+          'aac' => 'audio/aac',
+          _ => 'audio/m4a',
+        };
+        refs.add((person: p, bytes: await f.readAsBytes(), mimeType: mime));
+      } catch (_) {}
+    }
+    return refs;
+  }
+
   Future<ExtractedMomResult> _extractViaGemini({
     required AiConfig config,
     required String systemPrompt,
     required String textPrompt,
+    List<({PeopleTableData person, Uint8List bytes, String mimeType})> voiceRefs =
+        const [],
     required List<MeetingMediaTableData> audioMedia,
     required List<MeetingMediaTableData> imageMedia,
     required String fallbackTitle,
@@ -180,6 +234,36 @@ class MomAiOrchestrator {
     final uploadedFileNames = <String>[];
 
     try {
+      // Interleave tiny voiceprint reference clips before the main meeting audio
+      if (voiceRefs.isNotEmpty && audioMedia.isNotEmpty) {
+        onProgress?.call(
+          'Memuat ${voiceRefs.length} profil suara peserta untuk pengenalan pembicara...',
+        );
+        inputParts.add({
+          'type': 'text',
+          'text':
+              '=== REFERENSI PROFIL SUARA PESERTA (Gunakan warna/karakter suara ini untuk mengenali siapa yang berbicara di audio rapat utama) ===',
+        });
+        for (var i = 0; i < voiceRefs.length; i++) {
+          final v = voiceRefs[i];
+          inputParts.add({
+            'type': 'text',
+            'text':
+                'Contoh Suara #${i + 1}: Nama="${v.person.name}", Peran="${AppFormatters.roleLabel(v.person.role)}", Dept="${v.person.department}"${v.person.isSelf ? ' [PENGGUNA APP / SAYA]' : ''}',
+          });
+          inputParts.add({
+            'type': 'audio',
+            'data': base64Encode(v.bytes),
+            'mime_type': v.mimeType,
+          });
+        }
+        inputParts.add({
+          'type': 'text',
+          'text':
+              '=== AKHIR REFERENSI SUARA. BERIKUT ADALAH REKAMAN AUDIO RAPAT UTAMA ===',
+        });
+      }
+
       for (final media in audioMedia) {
         final file = File(media.localPath);
         if (!await file.exists()) continue;
@@ -205,7 +289,7 @@ class MomAiOrchestrator {
             'mime_type': uploaded.mimeType,
           });
         } else {
-          onProgress?.call('Menyiapkan audio untuk analisa AI...');
+          onProgress?.call('Menyiapkan audio untuk analisa suara & MOM...');
           final bytes = await file.readAsBytes();
           inputParts.add({
             'type': 'audio',
@@ -226,14 +310,16 @@ class MomAiOrchestrator {
         });
       }
 
-      onProgress?.call('AI sedang menyusun MOM, Keputusan, & Action Items...');
+      onProgress?.call(
+        'AI sedang mengenali suara peserta & menyusun MOM + Action Items...',
+      );
       final raw = await _gemini.createInteraction(
         apiKey: config.geminiApiKey,
         model: config.geminiModel,
         input: inputParts,
         systemInstruction: systemPrompt,
         jsonSchema: MomJsonSchemas.momExtractionSchema,
-        maxOutputTokens: 8192,
+        maxOutputTokens: 10240,
       );
 
       return ExtractedMomResult.parseFromModelText(
@@ -255,6 +341,8 @@ class MomAiOrchestrator {
     required AiConfig config,
     required String systemPrompt,
     required String textPrompt,
+    List<({PeopleTableData person, Uint8List bytes, String mimeType})> voiceRefs =
+        const [],
     required List<MeetingMediaTableData> audioMedia,
     required List<MeetingMediaTableData> imageMedia,
     required String fallbackTitle,
@@ -394,6 +482,7 @@ class MomAiOrchestrator {
             config: config,
             systemPrompt: systemPrompt,
             textPrompt: textPrompt,
+            voiceRefs: voiceRefs,
             audioMedia: audioMedia,
             imageMedia: imageMedia,
             fallbackTitle: fallbackTitle,
@@ -606,6 +695,20 @@ ${lines.toString()}
       if (b.meeting.executiveSummary.isNotEmpty) {
         contextBuf.writeln('Ringkasan: ${b.meeting.executiveSummary}');
       }
+      final speakerData = SpeakerAnalysisResult.tryParseJsonString(
+        b.meeting.speakerAnalysisJson,
+      );
+      if (speakerData != null && speakerData.speakers.isNotEmpty) {
+        contextBuf.writeln(
+          'Peserta Terdeteksi (${speakerData.effectiveCount} suara):',
+        );
+        for (final s in speakerData.speakers) {
+          final dept = s.department.isNotEmpty ? ' (${s.department})' : '';
+          contextBuf.writeln(
+            '- ${s.displayName}$dept [${s.talkSharePercent}% bicara]: ${s.keyPoints.join('; ')}',
+          );
+        }
+      }
       if (b.decisions.isNotEmpty) {
         contextBuf.writeln('Keputusan:');
         for (final d in b.decisions) {
@@ -676,12 +779,19 @@ Anda adalah Chief-of-Staff & Notulis Eksekutif profesional di perusahaan Indones
 
 $styleFocus
 
-Aturan Ketat Ekstraksi:
-1. Setiap Action Item WAJIB konkret (dimulai kata kerja aksi, mis. "Finalisasi revisi RAB...", "Kirim laporan SLA...").
-2. Cocokkan nama PIC ke daftar Direktori Peserta yang diberikan bila cocok atau mirip (termasuk panggilan Pak/Bu/Mas/Mbak atau alias). Jika tugas adalah tanggung jawab pengguna ("Saya"), set `is_my_task: true`.
-3. Konversikan tenggat waktu relatif ("Jumat depan", "akhir bulan", "H+3", "lusa", "besok") menjadi tanggal ISO pasti `YYYY-MM-DD` berdasarkan tanggal rapat yang diberikan. Jika benar-benar tidak disebut, isi string kosong `""`.
-4. Jangan mengarang fakta, angka, atau tenggat yang tidak pernah dibahas.
-5. Gunakan Bahasa Indonesia bisnis yang rapi, bersih, dan siap dibagikan ke BOD dan sesama Manager.
+Aturan Ketat Ekstraksi & Pengenalan Suara Peserta (Speaker Diarization):
+1. ANALISA SUARA PESERTA (`speaker_analysis`):
+   - Dengarkan perbedaan warna suara, nada, gender, intonasi, dan pola bicara di audio rapat untuk menghitung jumlah peserta unik (`estimated_participant_count`).
+   - Jika diberikan **Referensi Profil Suara Peserta**, cocokkan karakter suara pembicara di rapat utama dengan referensi tersebut (`match_confidence: "HIGH"` jika sangat cocok dari suara atau penyebutan nama jelas, `"MEDIUM"` jika diduga dari konteks/jabatan, `"LOW"` jika belum teridentifikasi).
+   - Untuk pembicara yang tidak teridentifikasi namanya, beri label konsisten `"Pembicara 1"`, `"Pembicara 2"`, dst. dan jelaskan singkat karakter suaranya di `voice_characteristics` (mis. "Suara pria, membahas logistik gudang") agar Manager mudah memberi nama nanti.
+   - Hitung estimasi persentase porsi bicara tiap peserta (`estimated_talk_share_percent`, total mendekati 100%).
+   - Rangkum poin-poin pembahasan utama (`key_points`) dan sikap/komitmen (`stances_or_commitments`) masing-masing peserta secara objektif.
+   - Pada `transcript_clean`, format kronologis percakapan dengan label nama/pembicara (mis. `[00:03:12] Budi Santoso (IT): ...`).
+2. Setiap Action Item WAJIB konkret (dimulai kata kerja aksi, mis. "Finalisasi revisi RAB...", "Kirim laporan SLA...").
+3. Cocokkan nama PIC ke daftar Direktori Peserta yang diberikan bila cocok atau mirip (termasuk panggilan Pak/Bu/Mas/Mbak, alias, atau hasil pengenalan suara). Jika tugas adalah tanggung jawab pengguna ("Saya"), set `is_my_task: true`.
+4. Konversikan tenggat waktu relatif ("Jumat depan", "akhir bulan", "H+3", "lusa", "besok") menjadi tanggal ISO pasti `YYYY-MM-DD` berdasarkan tanggal rapat yang diberikan. Jika benar-benar tidak disebut, isi string kosong `""`.
+5. Jangan mengarang fakta, angka, jumlah pembicara, atau tenggat yang tidak ada di input.
+6. Gunakan Bahasa Indonesia bisnis yang rapi, bersih, dan siap dibagikan ke BOD dan sesama Manager.
 ''';
   }
 
@@ -691,6 +801,7 @@ Aturan Ketat Ekstraksi:
     required String templateType,
     required String captureMode,
     required List<PeopleTableData> directoryPeople,
+    List<String> voiceRefNames = const [],
     required List<MeetingBookmarksTableData> bookmarks,
     required String manualNotes,
   }) {
@@ -702,6 +813,11 @@ Aturan Ketat Ekstraksi:
     buf.writeln('Judul Awal: $initialTitle');
     buf.writeln('Mode Tangkap: ${AppFormatters.captureModeLabel(captureMode)}');
     buf.writeln('Template Target: $templateType');
+    if (voiceRefNames.isNotEmpty) {
+      buf.writeln(
+        'Profil Suara Terlampir (${voiceRefNames.length} orang): ${voiceRefNames.join(', ')}',
+      );
+    }
 
     if (directoryPeople.isNotEmpty) {
       buf.writeln(

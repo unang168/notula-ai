@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:notula_ai/core/database/app_database.dart';
 import 'package:notula_ai/core/utils/formatters.dart';
+import 'package:notula_ai/features/ai_engine/ai_models.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
@@ -14,6 +15,7 @@ enum WhatsAppMomFormat {
   fullMom,
   actionsOnly,
   groupedByPic,
+  perSpeaker,
 }
 
 class MomExportService {
@@ -32,6 +34,8 @@ class MomExportService {
         bundle.actions.where((a) => !a.action.isPrivate).toList();
     final risks = AppDatabase.decodeStringList(m.risksJson);
     final parking = AppDatabase.decodeStringList(m.parkingLotJson);
+    final speakerAnalysis =
+        SpeakerAnalysisResult.tryParseJsonString(m.speakerAnalysisJson);
 
     final buf = StringBuffer();
     if (m.isConfidential) {
@@ -49,6 +53,11 @@ class MomExportService {
     if (m.location.isNotEmpty) {
       buf.writeln('*Lokasi:* ${m.location}');
     }
+    if (speakerAnalysis != null && speakerAnalysis.effectiveCount > 0) {
+      buf.writeln(
+        '*Jumlah Peserta (Deteksi Suara):* ${speakerAnalysis.effectiveCount} orang',
+      );
+    }
     if (bundle.participants.isNotEmpty) {
       final names = bundle.participants
           .map((e) => e.department.isNotEmpty ? '${e.name} (${e.department})' : e.name)
@@ -57,10 +66,49 @@ class MomExportService {
     }
     buf.writeln('━━━━━━━━━━━━━━━━━━━━');
 
+    if (mode == WhatsAppMomFormat.perSpeaker) {
+      if (speakerAnalysis == null || speakerAnalysis.speakers.isEmpty) {
+        buf.writeln(
+          '\n_Belum ada data analisa pembicara untuk rapat ini._',
+        );
+      } else {
+        buf.writeln(
+          '\n*PEMBAHASAN PER PESERTA (${speakerAnalysis.effectiveCount} Suara)*',
+        );
+        for (final s in speakerAnalysis.speakers) {
+          final dept = s.department.isNotEmpty ? ' (${s.department})' : '';
+          final share = s.talkSharePercent > 0 ? ' — ${s.talkSharePercent}% bicara' : '';
+          buf.writeln('\n*${s.displayName}$dept*$share');
+          for (final pt in s.keyPoints) {
+            buf.writeln('• $pt');
+          }
+          if (s.stancesOrCommitments.isNotEmpty) {
+            buf.writeln('_Komitmen/Sikap:_ ${s.stancesOrCommitments}');
+          }
+        }
+      }
+      buf.writeln('\n_Mohon koreksi bila ada catatan yang perlu disesuaikan._');
+      return buf.toString().trim();
+    }
+
     if (mode == WhatsAppMomFormat.fullMom) {
       if (m.executiveSummary.trim().isNotEmpty) {
         buf.writeln('\n*RINGKASAN EKSEKUTIF*');
         buf.writeln(m.executiveSummary.trim());
+      }
+
+      if (speakerAnalysis != null && speakerAnalysis.speakers.isNotEmpty) {
+        buf.writeln(
+          '\n*RINGKASAN PEMBAHASAN PER PESERTA (${speakerAnalysis.effectiveCount} Peserta)*',
+        );
+        for (final s in speakerAnalysis.speakers) {
+          final dept = s.department.isNotEmpty ? ' (${s.department})' : '';
+          final share = s.talkSharePercent > 0 ? ' [${s.talkSharePercent}%]' : '';
+          buf.writeln('• *${s.displayName}$dept*$share:');
+          for (final pt in s.keyPoints.take(3)) {
+            buf.writeln('   - $pt');
+          }
+        }
       }
 
       if (publicDecisions.isNotEmpty) {
@@ -147,6 +195,8 @@ class MomExportService {
         bundle.actions.where((a) => !a.action.isPrivate).toList();
     final risks = AppDatabase.decodeStringList(m.risksJson);
     final parking = AppDatabase.decodeStringList(m.parkingLotJson);
+    final speakerAnalysis =
+        SpeakerAnalysisResult.tryParseJsonString(m.speakerAnalysisJson);
 
     final navy = PdfColor.fromHex('#16325B');
     final slate = PdfColor.fromHex('#475569');
@@ -306,10 +356,18 @@ class MomExportService {
                     ),
                   ],
                 ),
-                if (bundle.participants.isNotEmpty) ...[
+                if (bundle.participants.isNotEmpty ||
+                    (speakerAnalysis != null &&
+                        speakerAnalysis.effectiveCount > 0)) ...[
                   pw.SizedBox(height: 6),
                   pw.Text(
-                    'Peserta Hadir: ${bundle.participants.map((p) => p.department.isNotEmpty ? '${p.name} (${p.department})' : p.name).join(', ')}',
+                    [
+                      if (speakerAnalysis != null &&
+                          speakerAnalysis.effectiveCount > 0)
+                        'Jumlah Peserta (Deteksi Suara): ${speakerAnalysis.effectiveCount} orang',
+                      if (bundle.participants.isNotEmpty)
+                        'Peserta Hadir: ${bundle.participants.map((p) => p.department.isNotEmpty ? '${p.name} (${p.department})' : p.name).join(', ')}',
+                    ].join('  |  '),
                     style: const pw.TextStyle(fontSize: 9),
                   ),
                 ],
@@ -325,6 +383,65 @@ class MomExportService {
               m.executiveSummary.trim(),
               style: const pw.TextStyle(fontSize: 10, lineSpacing: 3),
             ),
+          ],
+
+          if (speakerAnalysis != null && speakerAnalysis.speakers.isNotEmpty) ...[
+            pw.SizedBox(height: 14),
+            _pdfSectionTitle(
+              'PEMBAHASAN PER PESERTA (${speakerAnalysis.effectiveCount} PESERTA TERDETEKSI)',
+              navy,
+            ),
+            pw.SizedBox(height: 6),
+            ...speakerAnalysis.speakers.map((s) {
+              final dept = s.department.isNotEmpty ? ' (${s.department})' : '';
+              final share =
+                  s.talkSharePercent > 0 ? ' - Porsi bicara ~${s.talkSharePercent}%' : '';
+              return pw.Container(
+                margin: const pw.EdgeInsets.only(bottom: 6),
+                padding: const pw.EdgeInsets.all(8),
+                decoration: pw.BoxDecoration(
+                  color: lightBg,
+                  borderRadius: pw.BorderRadius.circular(4),
+                  border: pw.Border.all(color: border, width: 0.5),
+                ),
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      '${s.displayName}$dept$share',
+                      style: pw.TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: pw.FontWeight.bold,
+                        color: navy,
+                      ),
+                    ),
+                    if (s.keyPoints.isNotEmpty) ...[
+                      pw.SizedBox(height: 3),
+                      ...s.keyPoints.map(
+                        (pt) => pw.Padding(
+                          padding: const pw.EdgeInsets.only(bottom: 2),
+                          child: pw.Text(
+                            '- $pt',
+                            style: const pw.TextStyle(fontSize: 9),
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (s.stancesOrCommitments.isNotEmpty) ...[
+                      pw.SizedBox(height: 2),
+                      pw.Text(
+                        'Komitmen/Sikap: ${s.stancesOrCommitments}',
+                        style: pw.TextStyle(
+                          fontSize: 8.5,
+                          fontStyle: pw.FontStyle.italic,
+                          color: slate,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            }),
           ],
 
           if (publicDecisions.isNotEmpty) ...[

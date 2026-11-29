@@ -142,12 +142,20 @@ class AppDatabase extends _$AppDatabase {
   static const _uuid = Uuid();
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async {
           await m.createAll();
+        },
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await m.addColumn(peopleTable, peopleTable.voiceSamplePath);
+            await m.addColumn(peopleTable, peopleTable.voiceSampleDurationSec);
+            await m.addColumn(meetingsTable, meetingsTable.detectedSpeakerCount);
+            await m.addColumn(meetingsTable, meetingsTable.speakerAnalysisJson);
+          }
         },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
@@ -306,6 +314,8 @@ class AppDatabase extends _$AppDatabase {
     String department = '',
     String phoneWa = '',
     String email = '',
+    String? voiceSamplePath,
+    int? voiceSampleDurationSec,
     bool isSelf = false,
   }) async {
     final now = DateTime.now();
@@ -327,6 +337,12 @@ class AppDatabase extends _$AppDatabase {
           department: Value(department.trim()),
           phoneWa: Value(phoneWa.trim()),
           email: Value(email.trim()),
+          voiceSamplePath: Value(
+            voiceSamplePath ?? existing?.voiceSamplePath ?? '',
+          ),
+          voiceSampleDurationSec: Value(
+            voiceSampleDurationSec ?? existing?.voiceSampleDurationSec ?? 0,
+          ),
           isSelf: Value(isSelf),
           isActive: const Value(true),
           createdAt: Value(existing?.createdAt ?? now),
@@ -433,6 +449,8 @@ class AppDatabase extends _$AppDatabase {
     List<String>? parkingLot,
     String? internalNotes,
     String? transcriptText,
+    int? detectedSpeakerCount,
+    String? speakerAnalysisJson,
     String? status,
     bool? isConfidential,
     DateTime? audioDeletedAt,
@@ -462,6 +480,12 @@ class AppDatabase extends _$AppDatabase {
             : const Value.absent(),
         transcriptText: transcriptText != null
             ? Value(transcriptText)
+            : const Value.absent(),
+        detectedSpeakerCount: detectedSpeakerCount != null
+            ? Value(detectedSpeakerCount)
+            : const Value.absent(),
+        speakerAnalysisJson: speakerAnalysisJson != null
+            ? Value(speakerAnalysisJson)
             : const Value.absent(),
         status: status != null ? Value(status) : const Value.absent(),
         isConfidential: isConfidential != null
@@ -781,6 +805,9 @@ class AppDatabase extends _$AppDatabase {
     required List<String> risks,
     required List<String> parkingLot,
     required String transcriptClean,
+    int detectedSpeakerCount = 0,
+    String speakerAnalysisJson = '',
+    List<String> autoMatchedParticipantIds = const [],
     required List<({String content, String timestampHint})> decisions,
     required List<
         ({
@@ -805,10 +832,29 @@ class AppDatabase extends _$AppDatabase {
           risksJson: Value(encodeStringList(risks)),
           parkingLotJson: Value(encodeStringList(parkingLot)),
           transcriptText: Value(transcriptClean),
+          detectedSpeakerCount: Value(detectedSpeakerCount),
+          speakerAnalysisJson: Value(speakerAnalysisJson),
           status: const Value('DRAFT'),
           updatedAt: Value(now),
         ),
       );
+
+      if (autoMatchedParticipantIds.isNotEmpty) {
+        final existingParts = await (select(meetingParticipantsTable)
+              ..where((p) => p.meetingId.equals(meetingId)))
+            .get();
+        final existingSet = existingParts.map((e) => e.personId).toSet();
+        for (final pid in autoMatchedParticipantIds.toSet()) {
+          if (existingSet.contains(pid)) continue;
+          await into(meetingParticipantsTable).insert(
+            MeetingParticipantsTableCompanion.insert(
+              id: _uuid.v4(),
+              meetingId: meetingId,
+              personId: pid,
+            ),
+          );
+        }
+      }
 
       if (replaceExistingDraftItems) {
         await (delete(decisionsTable)
@@ -857,6 +903,70 @@ class AppDatabase extends _$AppDatabase {
             updatedAt: now,
           ),
         );
+      }
+    });
+  }
+
+  /// Updates a detected speaker's identity in `speakerAnalysisJson`, adds them
+  /// to `meeting_participants` if linked to a directory contact, and propagates
+  /// their name/ID to any Action Items in this meeting that still reference the
+  /// old speaker label (e.g. "Pembicara 3").
+  Future<void> relabelDetectedSpeaker({
+    required String meetingId,
+    required String oldSpeakerLabel,
+    required String updatedSpeakerAnalysisJson,
+    required String newDisplayName,
+    String? personId,
+    String department = '',
+    bool isSelf = false,
+  }) async {
+    final now = DateTime.now();
+    await transaction(() async {
+      await (update(meetingsTable)..where((m) => m.id.equals(meetingId))).write(
+        MeetingsTableCompanion(
+          speakerAnalysisJson: Value(updatedSpeakerAnalysisJson),
+          updatedAt: Value(now),
+        ),
+      );
+
+      if (personId != null && personId.isNotEmpty) {
+        final existing = await (select(meetingParticipantsTable)
+              ..where(
+                (p) =>
+                    p.meetingId.equals(meetingId) &
+                    p.personId.equals(personId),
+              ))
+            .getSingleOrNull();
+        if (existing == null) {
+          await into(meetingParticipantsTable).insert(
+            MeetingParticipantsTableCompanion.insert(
+              id: _uuid.v4(),
+              meetingId: meetingId,
+              personId: personId,
+            ),
+          );
+        }
+      }
+
+      final meetingActions = await (select(actionItemsTable)
+            ..where((a) => a.meetingId.equals(meetingId)))
+          .get();
+      final needle = oldSpeakerLabel.trim().toLowerCase();
+      for (final a in meetingActions) {
+        if (a.picFallbackName.trim().toLowerCase() == needle) {
+          await (update(actionItemsTable)..where((t) => t.id.equals(a.id)))
+              .write(
+            ActionItemsTableCompanion(
+              picPersonId: Value(personId),
+              picFallbackName: Value(newDisplayName.trim()),
+              department: department.trim().isNotEmpty
+                  ? Value(department.trim())
+                  : const Value.absent(),
+              isMyTask: Value(isSelf),
+              updatedAt: Value(now),
+            ),
+          );
+        }
       }
     });
   }

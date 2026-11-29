@@ -30,6 +30,32 @@ void main() {
       "is_my_task": false
     }
   ],
+  "speaker_analysis": {
+    "estimated_participant_count": 3,
+    "detection_note": "Terdeteksi 3 suara berbeda",
+    "speakers": [
+      {
+        "speaker_label": "Pembicara 1",
+        "matched_person_name": "Budi Santoso",
+        "department": "IT",
+        "match_confidence": "HIGH",
+        "voice_characteristics": "Suara pria membahas RAB server",
+        "estimated_talk_share_percent": 45,
+        "key_points": ["Mengajukan anggaran server Rp 180 juta"],
+        "stances_or_commitments": "Kirim revisi RAB hari Jumat"
+      },
+      {
+        "speaker_label": "Pembicara 2",
+        "matched_person_name": "",
+        "department": "",
+        "match_confidence": "LOW",
+        "voice_characteristics": "Suara wanita membahas arus kas",
+        "estimated_talk_share_percent": 55,
+        "key_points": ["Meminta perbandingan 3 vendor"],
+        "stances_or_commitments": "Review setelah RAB diterima"
+      }
+    ]
+  },
   "risks_and_blockers": ["Lead time unit vendor 3 minggu"],
   "parking_lot": ["Skema lembur 2027"],
   "transcript_clean": "Ringkasan kronologis rapat."
@@ -45,6 +71,12 @@ void main() {
       expect(parsed.actionItems.first.parsedDueDate, DateTime(2026, 12, 4));
       expect(parsed.risksAndBlockers.first, contains('vendor'));
       expect(parsed.parkingLot.first, contains('lembur'));
+      expect(parsed.speakerAnalysis, isNotNull);
+      expect(parsed.speakerAnalysis!.effectiveCount, 3);
+      expect(parsed.speakerAnalysis!.speakers.length, 2);
+      expect(parsed.speakerAnalysis!.speakers.first.displayName, 'Budi Santoso');
+      expect(parsed.speakerAnalysis!.speakers.last.displayName, 'Pembicara 2');
+      expect(parsed.speakerAnalysis!.speakers.last.isIdentified, isFalse);
     });
   });
 
@@ -64,6 +96,8 @@ void main() {
         parkingLotJson: '[]',
         internalNotes: '',
         transcriptText: '',
+        detectedSpeakerCount: 0,
+        speakerAnalysisJson: '',
         status: 'FINAL',
         isConfidential: true,
         createdAt: now,
@@ -144,6 +178,9 @@ void main() {
         parkingLotJson: '[]',
         internalNotes: 'RAHASIA PRIBADI MANAGER',
         transcriptText: '',
+        detectedSpeakerCount: 2,
+        speakerAnalysisJson:
+            '{"estimated_participant_count":2,"speakers":[{"speaker_label":"Pembicara 1","matched_person_name":"Andi","department":"Ops","estimated_talk_share_percent":60,"key_points":["Fokus percepatan gudang"]}]}',
         status: 'FINAL',
         isConfidential: true,
         createdAt: now,
@@ -215,9 +252,18 @@ void main() {
       final waText = MomExportService.formatForWhatsApp(bundle);
       expect(waText, contains('Keputusan publik disetujui'));
       expect(waText, contains('Tugas publik'));
+      expect(waText, contains('2 orang'));
+      expect(waText, contains('Fokus percepatan gudang'));
       expect(waText, isNot(contains('KEPUTUSAN PRIVAT')));
       expect(waText, isNot(contains('TUGAS PRIVAT')));
       expect(waText, isNot(contains('RAHASIA PRIBADI')));
+
+      final perSpeakerText = MomExportService.formatForWhatsApp(
+        bundle,
+        mode: WhatsAppMomFormat.perSpeaker,
+      );
+      expect(perSpeakerText, contains('PEMBAHASAN PER PESERTA (2 Suara)'));
+      expect(perSpeakerText, contains('Andi (Ops)'));
     });
   });
 
