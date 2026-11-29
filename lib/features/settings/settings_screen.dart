@@ -239,6 +239,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
 
     if (ok != true) return;
+    final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
+    lockNotifier.acquire();
     try {
       final payload = await ref.read(databaseProvider).exportBackupPayload();
       final bytes = await BackupCryptoService.encryptPayload(
@@ -260,11 +262,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Gagal export backup: $e')),
       );
+    } finally {
+      lockNotifier.release();
     }
   }
 
   Future<void> _restoreEncryptedBackup() async {
-    final picked = await FilePicker.pickFile(type: FileType.any);
+    final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
+    lockNotifier.acquire();
+    PlatformFile? picked;
+    try {
+      picked = await FilePicker.pickFile(type: FileType.any);
+    } finally {
+      lockNotifier.release();
+    }
     if (picked == null || !mounted) return;
 
     final passCtrl = TextEditingController();

@@ -168,3 +168,20 @@ class CurrentTabNotifier extends Notifier<int> {
 final currentTabProvider = NotifierProvider<CurrentTabNotifier, int>(
   CurrentTabNotifier.new,
 );
+
+/// Ref-counted lock suppression while recording meetings, picking camera/files,
+/// sharing PDFs, or showing native permission prompts so AppLockGate never
+/// interrupts active user workflows.
+class SuppressAutoLockNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void acquire() => state = state + 1;
+
+  void release() => state = state > 0 ? state - 1 : 0;
+}
+
+final suppressAutoLockProvider =
+    NotifierProvider<SuppressAutoLockNotifier, int>(
+  SuppressAutoLockNotifier.new,
+);

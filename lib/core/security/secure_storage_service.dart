@@ -10,7 +10,8 @@ class StorageKeys {
   static const String nineRouterBaseUrl = 'nine_router_base_url';
   static const String nineRouterApiKey = 'nine_router_api_key';
   static const String nineRouterModel = 'nine_router_model';
-  static const String nineRouterAudioMode = 'nine_router_audio_mode'; // 'whisper_then_llm' | 'direct_audio'
+  static const String nineRouterAudioMode = 'nine_router_audio_mode'; // 'auto' | 'direct_audio' | 'whisper_then_llm'
+  static const String nineRouterSttModel = 'nine_router_stt_model';
 
   // Company / Letterhead Settings (for BOD PDF)
   static const String companyName = 'company_name';

@@ -22,7 +22,8 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen> {
       TextEditingController(text: NineRouterMomClient.defaultBaseUrl);
   final _nineKeyCtrl = TextEditingController();
   final _nineModelCtrl = TextEditingController();
-  NineRouterAudioMode _nineAudioMode = NineRouterAudioMode.whisperThenLlm;
+  final _nineSttModelCtrl = TextEditingController(text: 'whisper-1');
+  NineRouterAudioMode _nineAudioMode = NineRouterAudioMode.auto;
 
   bool _obscureKey = true;
   bool _loading = true;
@@ -42,6 +43,7 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen> {
     _nineUrlCtrl.dispose();
     _nineKeyCtrl.dispose();
     _nineModelCtrl.dispose();
+    _nineSttModelCtrl.dispose();
     super.dispose();
   }
 
@@ -55,6 +57,7 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen> {
       _nineUrlCtrl.text = cfg.nineRouterBaseUrl;
       _nineKeyCtrl.text = cfg.nineRouterApiKey;
       _nineModelCtrl.text = cfg.nineRouterModel;
+      _nineSttModelCtrl.text = cfg.nineRouterSttModel;
       _nineAudioMode = cfg.nineRouterAudioMode;
       _loading = false;
     });
@@ -69,6 +72,9 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen> {
       nineRouterApiKey: _nineKeyCtrl.text.trim(),
       nineRouterModel: _nineModelCtrl.text.trim(),
       nineRouterAudioMode: _nineAudioMode,
+      nineRouterSttModel: _nineSttModelCtrl.text.trim().isEmpty
+          ? 'whisper-1'
+          : _nineSttModelCtrl.text.trim(),
     );
   }
 
@@ -369,19 +375,42 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen> {
                     const SizedBox(height: 6),
                     DropdownButtonFormField<NineRouterAudioMode>(
                       initialValue: _nineAudioMode,
+                      isExpanded: true,
                       items: const [
                         DropdownMenuItem(
-                          value: NineRouterAudioMode.whisperThenLlm,
-                          child: Text('2 Tahap: /audio/transcriptions → LLM'),
+                          value: NineRouterAudioMode.auto,
+                          child: Text('Otomatis: input_audio → STT (Rekomendasi)'),
                         ),
                         DropdownMenuItem(
                           value: NineRouterAudioMode.directAudio,
                           child: Text('Langsung: input_audio multimodal'),
                         ),
+                        DropdownMenuItem(
+                          value: NineRouterAudioMode.whisperThenLlm,
+                          child: Text('2 Tahap: /audio/transcriptions → LLM'),
+                        ),
                       ],
                       onChanged: (v) {
                         if (v != null) setState(() => _nineAudioMode = v);
                       },
+                    ),
+                    if (_nineAudioMode != NineRouterAudioMode.directAudio) ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _nineSttModelCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Model STT (Endpoint /audio/transcriptions)',
+                          hintText: 'whisper-1 atau groq/whisper-large-v3',
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Text(
+                      'Tip: Jika Anda juga mengisi Gemini API Key di tab Gemini API, mode Otomatis akan otomatis memakai Gemini sebagai cadangan bila model 9Router tidak mendukung audio.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ],
                 ),

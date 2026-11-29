@@ -312,6 +312,8 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
 
   Future<void> _exportPdf(MeetingDetailBundle bundle) async {
     final profile = ref.read(companyProfileProvider).asData?.value;
+    final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
+    lockNotifier.acquire();
     try {
       await MomExportService.shareFormalPdf(
         bundle,
@@ -324,6 +326,8 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Gagal membuat PDF: $e')),
       );
+    } finally {
+      lockNotifier.release();
     }
   }
 

@@ -1,5 +1,5 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:notula_ai/core/providers/app_providers.dart';
 import 'package:notula_ai/core/theme/app_theme.dart';
 
@@ -17,9 +17,14 @@ class _AppLockGateState extends ConsumerState<AppLockGate>
   bool _checkedInitial = false;
   bool _locked = false;
   bool _bioAvailable = false;
+  bool _isBiometricInFlight = false;
+  DateTime? _pausedAt;
+  DateTime? _lastUnlockedAt;
+
   final _pinCtrl = TextEditingController();
   String _error = '';
-  DateTime? _pausedAt;
+
+  static const int _autoLockIdleSeconds = 60;
 
   @override
   void initState() {
@@ -37,19 +42,55 @@ class _AppLockGateState extends ConsumerState<AppLockGate>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) {
-      _pausedAt = DateTime.now();
-    } else if (state == AppLifecycleState.resumed) {
-      final elapsed = _pausedAt != null
-          ? DateTime.now().difference(_pausedAt!).inSeconds
-          : 0;
-      if (elapsed >= 15) {
-        _checkLockOnStart();
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // Never start background timer while already locked, while biometric dialog
+      // is visible, or while auto-lock is suppressed (recording / pickers).
+      if (!_locked &&
+          !_isBiometricInFlight &&
+          ref.read(suppressAutoLockProvider) == 0) {
+        _pausedAt ??= DateTime.now();
+      }
+      return;
+    }
+
+    if (state == AppLifecycleState.resumed) {
+      // Always consume & clear `_pausedAt` immediately so it can NEVER loop.
+      final awaySince = _pausedAt;
+      _pausedAt = null;
+
+      if (_locked || _isBiometricInFlight || awaySince == null) return;
+      if (ref.read(suppressAutoLockProvider) > 0) return;
+
+      // Short grace period right after unlocking (prevents Android BiometricPrompt
+      // dismissal lifecycle callbacks from immediately re-locking).
+      if (_lastUnlockedAt != null &&
+          DateTime.now().difference(_lastUnlockedAt!).inSeconds < 4) {
+        return;
+      }
+
+      final elapsed = DateTime.now().difference(awaySince).inSeconds;
+      if (elapsed >= _autoLockIdleSeconds) {
+        _lockIfAllowedAfterBackground();
       }
     }
   }
 
+  Future<void> _lockIfAllowedAfterBackground() async {
+    if (_locked || _isBiometricInFlight) return;
+    if (ref.read(suppressAutoLockProvider) > 0) return;
+
+    // Never interrupt an active meeting recording (screen may have turned off
+    // during a long meeting while Foreground Service keeps recording).
+    final recStatus =
+        await ref.read(audioEngineProvider).getRecordingStatus();
+    if (recStatus.isRecording || !mounted) return;
+
+    await _checkLockOnStart();
+  }
+
   Future<void> _checkLockOnStart() async {
+    if (_isBiometricInFlight) return;
     final svc = ref.read(appLockServiceProvider);
     final enabled = await svc.isLockEnabled();
     final bioEnabled = await svc.isBiometricEnabled();
@@ -61,16 +102,36 @@ class _AppLockGateState extends ConsumerState<AppLockGate>
       _bioAvailable = canBio;
       _error = '';
       _pinCtrl.clear();
+      _pausedAt = null;
     });
     if (enabled && canBio) {
-      await _tryBiometric();
+      // Trigger biometric once after frame settles.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _locked && !_isBiometricInFlight) {
+          _tryBiometric();
+        }
+      });
     }
   }
 
   Future<void> _tryBiometric() async {
-    final ok = await ref.read(appLockServiceProvider).authenticateBiometric();
-    if (ok && mounted) {
-      setState(() => _locked = false);
+    if (_isBiometricInFlight || !_locked) return;
+    _isBiometricInFlight = true;
+    _pausedAt = null;
+    try {
+      final ok = await ref.read(appLockServiceProvider).authenticateBiometric();
+      if (ok && mounted) {
+        setState(() {
+          _locked = false;
+          _error = '';
+          _pinCtrl.clear();
+          _pausedAt = null;
+          _lastUnlockedAt = DateTime.now();
+        });
+      }
+    } finally {
+      _pausedAt = null;
+      _isBiometricInFlight = false;
     }
   }
 
@@ -82,6 +143,9 @@ class _AppLockGateState extends ConsumerState<AppLockGate>
       setState(() {
         _locked = false;
         _error = '';
+        _pinCtrl.clear();
+        _pausedAt = null;
+        _lastUnlockedAt = DateTime.now();
       });
     } else {
       setState(() {
@@ -156,8 +220,8 @@ class _AppLockGateState extends ConsumerState<AppLockGate>
                 if (_error.isNotEmpty)
                   Text(
                     _error,
-                    style: const TextStyle(
-                      color: AppColors.danger,
+                    style: TextStyle(
+                      color: AppColors.dangerAccent(context),
                       fontWeight: FontWeight.w600,
                     ),
                   ),

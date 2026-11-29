@@ -11,6 +11,7 @@ import 'package:notula_ai/core/theme/app_theme.dart';
 import 'package:notula_ai/core/utils/formatters.dart';
 import 'package:notula_ai/features/ai_engine/ai_models.dart';
 import 'package:notula_ai/features/meetings/meeting_detail_screen.dart';
+import 'package:notula_ai/features/settings/ai_settings_screen.dart';
 
 class CaptureMeetingScreen extends ConsumerStatefulWidget {
   const CaptureMeetingScreen({
@@ -45,6 +46,7 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
   // Live recording UI state
   bool _isRecording = false;
   bool _isPaused = false;
+  bool _holdingRecordingLockSuppress = false;
   int _elapsedSec = 0;
   final List<double> _waveBars = List<double>.filled(28, 0.08, growable: true);
   Timer? _pollTimer;
@@ -79,15 +81,30 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    if (_holdingRecordingLockSuppress) {
+      _holdingRecordingLockSuppress = false;
+      ref.read(suppressAutoLockProvider.notifier).release();
+    }
     _titleController.dispose();
     _locationController.dispose();
     _notesController.dispose();
     super.dispose();
   }
 
+  void _setRecordingLockSuppression(bool active) {
+    if (active && !_holdingRecordingLockSuppress) {
+      _holdingRecordingLockSuppress = true;
+      ref.read(suppressAutoLockProvider.notifier).acquire();
+    } else if (!active && _holdingRecordingLockSuppress) {
+      _holdingRecordingLockSuppress = false;
+      ref.read(suppressAutoLockProvider.notifier).release();
+    }
+  }
+
   Future<void> _checkActiveRecording() async {
     final status = await ref.read(audioEngineProvider).getRecordingStatus();
     if (status.isRecording && mounted) {
+      _setRecordingLockSuppression(true);
       setState(() {
         _isRecording = true;
         _isPaused = status.isPaused;
@@ -152,9 +169,15 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
 
   Future<void> _startRecording() async {
     final audio = ref.read(audioEngineProvider);
+    final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
     var hasPerm = await audio.hasMicPermission();
     if (!hasPerm) {
-      hasPerm = await audio.requestMicPermission();
+      lockNotifier.acquire();
+      try {
+        hasPerm = await audio.requestMicPermission();
+      } finally {
+        lockNotifier.release();
+      }
     }
     if (!hasPerm) {
       if (!mounted) return;
@@ -178,6 +201,7 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
 
     try {
       await audio.startRecording(path: path, title: notifTitle);
+      _setRecordingLockSuppression(true);
       setState(() {
         _meetingId = meetingId;
         _activeAudioPath = path;
@@ -187,6 +211,7 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
       });
       _startPolling();
     } catch (e) {
+      _setRecordingLockSuppression(false);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Gagal memulai rekaman: $e')),
@@ -233,6 +258,7 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
   Future<void> _stopRecording({bool processImmediately = false}) async {
     _pollTimer?.cancel();
     final result = await ref.read(audioEngineProvider).stopRecording();
+    _setRecordingLockSuppression(false);
     setState(() {
       _isRecording = false;
       _isPaused = false;
@@ -324,8 +350,15 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
   }
 
   Future<void> _pickPhoto(ImageSource source) async {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: source, imageQuality: 90);
+    final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
+    lockNotifier.acquire();
+    XFile? picked;
+    try {
+      final picker = ImagePicker();
+      picked = await picker.pickImage(source: source, imageQuality: 90);
+    } finally {
+      lockNotifier.release();
+    }
     if (picked == null) return;
     final saved =
         await ref.read(audioEngineProvider).saveCompressedImage(picked.path);
@@ -336,7 +369,14 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
   }
 
   Future<void> _importAudioFile() async {
-    final picked = await FilePicker.pickFile(type: FileType.audio);
+    final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
+    lockNotifier.acquire();
+    PlatformFile? picked;
+    try {
+      picked = await FilePicker.pickFile(type: FileType.audio);
+    } finally {
+      lockNotifier.release();
+    }
     final path = picked?.path;
     if (path == null) return;
     final saved = await ref.read(audioEngineProvider).copyImportedAudio(path);
@@ -439,6 +479,8 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
       _processingStep = 'Menyimpan bahan rapat secara lokal...';
     });
 
+    final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
+    lockNotifier.acquire();
     try {
       final db = ref.read(databaseProvider);
       final meetingId = await _ensureDraftMeeting(status: 'PROCESSING');
@@ -539,6 +581,17 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Tutup'),
             ),
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const AiSettingsScreen(),
+                  ),
+                );
+              },
+              child: const Text('Pengaturan AI'),
+            ),
             FilledButton(
               onPressed: () {
                 Navigator.pop(ctx);
@@ -549,6 +602,8 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
           ],
         ),
       );
+    } finally {
+      lockNotifier.release();
     }
   }
 

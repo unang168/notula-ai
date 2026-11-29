@@ -75,7 +75,7 @@ class NineRouterMomClient {
       }
       return const [];
     } on DioException catch (e) {
-      throw _mapDioError(e, base);
+      throw _mapDioError(e, base, endpointPath: '/models');
     }
   }
 
@@ -84,18 +84,23 @@ class NineRouterMomClient {
     required String apiKey,
     required File audioFile,
     String sttModel = 'whisper-1',
+    String mimeType = 'audio/mp4',
   }) async {
     final base = normalizeBaseUrl(baseUrl);
     if (base.isEmpty) {
       throw const AiException('Base URL 9Router belum diisi.');
     }
+    final cleanStt = sttModel.trim().isEmpty ? 'whisper-1' : sttModel.trim();
+    final safeMime = mimeType == 'audio/m4a' ? 'audio/mp4' : mimeType;
+
     try {
       final formData = FormData.fromMap({
         'file': await MultipartFile.fromFile(
           audioFile.path,
           filename: p.basename(audioFile.path),
+          contentType: DioMediaType.parse(safeMime),
         ),
-        'model': sttModel,
+        'model': cleanStt,
         'language': 'id',
       });
       final resp = await _dio.post<dynamic>(
@@ -122,7 +127,7 @@ class NineRouterMomClient {
       }
       throw const AiException('Endpoint transkripsi tidak mengembalikan teks.');
     } on DioException catch (e) {
-      throw _mapDioError(e, base);
+      throw _mapDioError(e, base, endpointPath: '/audio/transcriptions');
     }
   }
 
@@ -196,14 +201,44 @@ class NineRouterMomClient {
       if (apiKey.trim().isNotEmpty) 'Authorization': 'Bearer ${apiKey.trim()}',
     };
 
-    Future<String> send({required bool withJsonFormat}) async {
+    Future<String> send({
+      required bool withJsonFormat,
+      required bool useStream,
+    }) async {
       final body = <String, dynamic>{
         'model': trimmedModel,
         'messages': messages,
-        'stream': false,
+        'stream': useStream,
         if (withJsonFormat) 'response_format': {'type': 'json_object'},
         'max_tokens': ?maxTokens,
       };
+
+      if (useStream) {
+        final resp = await _dio.post<ResponseBody>(
+          '$base/chat/completions',
+          data: jsonEncode(body),
+          options: Options(
+            headers: {
+              ...headers,
+              'Accept': 'text/event-stream, application/json',
+            },
+            responseType: ResponseType.stream,
+          ),
+        );
+        final bodyStream = resp.data;
+        if (bodyStream == null) {
+          throw const AiException('9Router tidak mengembalikan aliran respons.');
+        }
+        final rawText = await _readStreamAsString(bodyStream.stream);
+        final text = extractFromStreamOrJson(rawText);
+        if (text == null || text.trim().isEmpty) {
+          throw const AiException(
+            'Model 9Router tidak mengembalikan teks jawaban.',
+          );
+        }
+        return text;
+      }
+
       final resp = await _dio.post<dynamic>(
         '$base/chat/completions',
         data: jsonEncode(body),
@@ -211,41 +246,43 @@ class NineRouterMomClient {
       );
       final data =
           resp.data is String ? jsonDecode(resp.data as String) : resp.data;
-      if (data is Map &&
-          data['choices'] is List &&
-          (data['choices'] as List).isNotEmpty) {
-        final first = (data['choices'] as List).first;
-        if (first is Map && first['message'] is Map) {
-          final content = first['message']['content'];
-          if (content is String && content.trim().isNotEmpty) {
-            return content.trim();
-          }
-          if (content is List) {
-            final joined = content
-                .whereType<Map>()
-                .where((p) => p['type'] == 'text' && p['text'] is String)
-                .map((p) => p['text'] as String)
-                .join('\n')
-                .trim();
-            if (joined.isNotEmpty) return joined;
-          }
-        }
+      final text = data is Map ? extractCompletionText(Map<String, dynamic>.from(data)) : null;
+      if (text != null && text.trim().isNotEmpty) {
+        return text.trim();
       }
       throw const AiException('Model 9Router tidak mengembalikan teks jawaban.');
     }
 
-    try {
-      return await send(withJsonFormat: jsonSchema != null);
-    } on DioException catch (e) {
-      if (jsonSchema != null && e.response?.statusCode == 400) {
-        try {
-          return await send(withJsonFormat: false);
-        } on DioException catch (e2) {
-          throw _mapDioError(e2, base);
+    // Prefer SSE streaming so reverse proxies & mobile NATs don't time out during audio/vision.
+    var useJsonFormat = jsonSchema != null;
+    var useStream = true;
+
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await send(withJsonFormat: useJsonFormat, useStream: useStream);
+      } on DioException catch (e) {
+        final code = e.response?.statusCode;
+        if (code == 400 && (useJsonFormat || useStream)) {
+          if (useJsonFormat) {
+            useJsonFormat = false;
+            continue;
+          }
+          if (useStream) {
+            useStream = false;
+            continue;
+          }
         }
+        throw _mapDioError(e, base, endpointPath: '/chat/completions');
+      } on AiException {
+        if (attempt == 0 && useStream) {
+          useStream = false;
+          continue;
+        }
+        rethrow;
       }
-      throw _mapDioError(e, base);
     }
+
+    throw const AiException('Model 9Router tidak mengembalikan teks jawaban.');
   }
 
   Future<String> testConnection({
@@ -262,22 +299,167 @@ class NineRouterMomClient {
     );
   }
 
-  AiException _mapDioError(DioException e, String baseUrl) {
+  static Future<String> _readStreamAsString(Stream<Uint8List> stream) async {
+    final chunks = <int>[];
+    await for (final chunk in stream) {
+      chunks.addAll(chunk);
+    }
+    return utf8.decode(chunks, allowMalformed: true);
+  }
+
+  static String? extractFromStreamOrJson(String rawBody) {
+    final trimmed = rawBody.trim();
+    if (trimmed.isEmpty) return null;
+
+    if (trimmed.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map) {
+          return extractCompletionText(Map<String, dynamic>.from(decoded));
+        }
+      } catch (_) {}
+    }
+
+    final buffer = StringBuffer();
+    for (final line in const LineSplitter().convert(trimmed)) {
+      final clean = line.trim();
+      if (!clean.startsWith('data:')) continue;
+      final payload = clean.substring(5).trim();
+      if (payload.isEmpty || payload == '[DONE]') continue;
+      try {
+        final decoded = jsonDecode(payload);
+        if (decoded is Map && decoded['choices'] is List) {
+          final choices = decoded['choices'] as List;
+          if (choices.isEmpty) continue;
+          final first = choices.first;
+          if (first is Map) {
+            final delta = first['delta'];
+            if (delta is Map && delta['content'] is String) {
+              buffer.write(delta['content'] as String);
+            } else if (first['message'] is Map &&
+                first['message']['content'] is String) {
+              buffer.write(first['message']['content'] as String);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    final result = stripThinkBlocks(buffer.toString());
+    return result.isEmpty ? null : result;
+  }
+
+  static String? extractCompletionText(Map<String, dynamic> data) {
+    if (data['choices'] is List && (data['choices'] as List).isNotEmpty) {
+      final first = (data['choices'] as List).first;
+      if (first is Map && first['message'] is Map) {
+        final content = first['message']['content'];
+        if (content is String && content.trim().isNotEmpty) {
+          return stripThinkBlocks(content);
+        }
+        if (content is List) {
+          final joined = content
+              .whereType<Map>()
+              .where((p) => p['text'] is String)
+              .map((p) => p['text'] as String)
+              .join('\n')
+              .trim();
+          if (joined.isNotEmpty) return stripThinkBlocks(joined);
+        }
+      }
+      if (first is Map && first['text'] is String) {
+        return stripThinkBlocks(first['text'] as String);
+      }
+    }
+    return null;
+  }
+
+  static String stripThinkBlocks(String raw) {
+    return raw
+        .replaceAll(
+          RegExp(r'<think>[\s\S]*?</think>', caseSensitive: false),
+          '',
+        )
+        .trim();
+  }
+
+  String _extractServerDetail(dynamic respData) {
+    try {
+      dynamic decoded = respData;
+      if (respData is ResponseBody) return '';
+      if (respData is String && respData.trim().isNotEmpty) {
+        try {
+          decoded = jsonDecode(respData);
+        } catch (_) {
+          final snippet = respData.trim().replaceAll(RegExp(r'\s+'), ' ');
+          return snippet.length > 180 ? '${snippet.substring(0, 180)}...' : snippet;
+        }
+      }
+      if (decoded is Map) {
+        if (decoded['error'] is Map && decoded['error']['message'] != null) {
+          return decoded['error']['message'].toString().trim();
+        }
+        if (decoded['error'] is String) {
+          return (decoded['error'] as String).trim();
+        }
+        if (decoded['message'] is String) {
+          return (decoded['message'] as String).trim();
+        }
+        if (decoded['detail'] is String) {
+          return (decoded['detail'] as String).trim();
+        }
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  AiException _mapDioError(
+    DioException e,
+    String baseUrl, {
+    required String endpointPath,
+  }) {
     final code = e.response?.statusCode;
+    final detail = _extractServerDetail(e.response?.data);
+    final detailSuffix = detail.isNotEmpty ? '\nDetail server: $detail' : '';
+
     if (e.type == DioExceptionType.connectionError ||
         e.type == DioExceptionType.connectionTimeout) {
       return AiException(
-        'Tidak dapat terhubung ke 9Router ($baseUrl). Pastikan server berjalan dan berada di jaringan yang terjangkau.',
+        'Tidak dapat terhubung ke 9Router ($baseUrl). Pastikan server menyala dan berada di jaringan yang terjangkau.',
+      );
+    }
+    if (e.type == DioExceptionType.receiveTimeout ||
+        e.type == DioExceptionType.sendTimeout) {
+      return const AiException(
+        'Waktu tunggu respons 9Router habis (timeout). Coba model lebih cepat atau audio lebih singkat.',
       );
     }
     if (code == 401 || code == 403) {
+      if (endpointPath == '/audio/transcriptions') {
+        return AiException(
+          'Endpoint STT 9Router ($endpointPath) ditolak (HTTP $code). Kemungkinan server 9Router Anda belum mengaktifkan provider Whisper/STT.$detailSuffix\n\nSaran: Gunakan mode Audio "Otomatis" / "Langsung (input_audio)" dengan model multimodal (mis. Gemini) atau gunakan Gemini API Key langsung.',
+          statusCode: code,
+        );
+      }
       return AiException(
-        'API Key 9Router ditolak ($code). Periksa Pengaturan AI.',
+        'Permintaan ke 9Router ($endpointPath) ditolak (HTTP $code). Periksa API Key, izin model/combo, atau akun provider di dashboard 9Router.$detailSuffix',
         statusCode: code,
       );
     }
+    if (code == 404) {
+      return AiException(
+        'Endpoint atau model tidak ditemukan di 9Router ($endpointPath, HTTP 404).$detailSuffix',
+        statusCode: 404,
+      );
+    }
+    if (code == 429) {
+      return AiException(
+        'Kuota provider di 9Router sedang penuh (HTTP 429). Coba Combo fallback atau tunggu sebentar.$detailSuffix',
+        statusCode: 429,
+      );
+    }
     return AiException(
-      'Gagal menghubungi 9Router ($code): ${e.response?.data ?? e.message}',
+      'Gagal menghubungi 9Router ($endpointPath, HTTP $code).$detailSuffix',
       statusCode: code,
     );
   }

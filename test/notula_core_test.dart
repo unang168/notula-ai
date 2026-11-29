@@ -237,6 +237,16 @@ void main() {
       );
     });
 
+    test('parses 9Router SSE stream and strips <think> blocks cleanly', () {
+      const sse = '''
+data: {"choices":[{"delta":{"content":"<think>reasoning</think>"}}]}
+data: {"choices":[{"delta":{"content":"{\\"suggested_title\\": \\"Rapat BOD\\"}"}}]}
+data: [DONE]
+''';
+      final extracted = NineRouterMomClient.extractFromStreamOrJson(sse);
+      expect(extracted, '{"suggested_title": "Rapat BOD"}');
+    });
+
     test('AES-256-GCM backup encrypts and decrypts cleanly and rejects wrong password', () async {
       final original = {
         'schema_version': 1,

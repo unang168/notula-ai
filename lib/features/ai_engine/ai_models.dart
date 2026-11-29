@@ -16,8 +16,9 @@ enum AiProviderType {
 }
 
 enum NineRouterAudioMode {
-  whisperThenLlm,
+  auto,
   directAudio,
+  whisperThenLlm,
 }
 
 class AiConfig {
@@ -29,6 +30,7 @@ class AiConfig {
     required this.nineRouterApiKey,
     required this.nineRouterModel,
     required this.nineRouterAudioMode,
+    this.nineRouterSttModel = 'whisper-1',
   });
 
   final AiProviderType provider;
@@ -38,6 +40,7 @@ class AiConfig {
   final String nineRouterApiKey;
   final String nineRouterModel;
   final NineRouterAudioMode nineRouterAudioMode;
+  final String nineRouterSttModel;
 
   bool get isConfigured {
     if (provider == AiProviderType.gemini) {

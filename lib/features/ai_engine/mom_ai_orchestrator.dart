@@ -31,6 +31,14 @@ class MomAiOrchestrator {
     final nineKey = await keyStore.read(StorageKeys.nineRouterApiKey) ?? '';
     final nineModel = await keyStore.read(StorageKeys.nineRouterModel) ?? '';
     final audioModeRaw = await keyStore.read(StorageKeys.nineRouterAudioMode);
+    final sttModel =
+        await keyStore.read(StorageKeys.nineRouterSttModel) ?? 'whisper-1';
+
+    final parsedAudioMode = switch (audioModeRaw) {
+      'direct_audio' => NineRouterAudioMode.directAudio,
+      'whisper_then_llm' => NineRouterAudioMode.whisperThenLlm,
+      _ => NineRouterAudioMode.auto,
+    };
 
     return AiConfig(
       provider: providerRaw == 'nine_router'
@@ -42,9 +50,8 @@ class MomAiOrchestrator {
       nineRouterBaseUrl: nineUrl,
       nineRouterApiKey: nineKey,
       nineRouterModel: nineModel,
-      nineRouterAudioMode: audioModeRaw == 'direct_audio'
-          ? NineRouterAudioMode.directAudio
-          : NineRouterAudioMode.whisperThenLlm,
+      nineRouterAudioMode: parsedAudioMode,
+      nineRouterSttModel: sttModel.isEmpty ? 'whisper-1' : sttModel,
     );
   }
 
@@ -67,11 +74,17 @@ class MomAiOrchestrator {
       StorageKeys.nineRouterModel,
       config.nineRouterModel.trim(),
     );
+    final audioModeStr = switch (config.nineRouterAudioMode) {
+      NineRouterAudioMode.directAudio => 'direct_audio',
+      NineRouterAudioMode.whisperThenLlm => 'whisper_then_llm',
+      NineRouterAudioMode.auto => 'auto',
+    };
+    await keyStore.write(StorageKeys.nineRouterAudioMode, audioModeStr);
     await keyStore.write(
-      StorageKeys.nineRouterAudioMode,
-      config.nineRouterAudioMode == NineRouterAudioMode.directAudio
-          ? 'direct_audio'
-          : 'whisper_then_llm',
+      StorageKeys.nineRouterSttModel,
+      config.nineRouterSttModel.trim().isEmpty
+          ? 'whisper-1'
+          : config.nineRouterSttModel.trim(),
     );
   }
 
@@ -258,60 +271,145 @@ class MomAiOrchestrator {
       ));
     }
 
-    var effectivePrompt = textPrompt;
-    ({Uint8List bytes, String format})? directAudio;
-
-    if (audioMedia.isNotEmpty) {
-      final firstAudio = File(audioMedia.first.localPath);
-      if (await firstAudio.exists()) {
-        if (config.nineRouterAudioMode == NineRouterAudioMode.directAudio) {
-          onProgress?.call('Mengirim audio langsung ke model 9Router...');
-          final ext = firstAudio.path.split('.').last.toLowerCase();
-          directAudio = (
-            bytes: await firstAudio.readAsBytes(),
-            format: ext == 'mp3' ? 'mp3' : (ext == 'wav' ? 'wav' : 'm4a'),
-          );
-        } else {
-          onProgress?.call('Mentranskripsi audio lewat endpoint STT 9Router...');
-          final transcriptBuffer = StringBuffer();
-          for (final media in audioMedia) {
-            final f = File(media.localPath);
-            if (!await f.exists()) continue;
-            final text = await _nineRouter.transcribeAudio(
-              baseUrl: config.nineRouterBaseUrl,
-              apiKey: config.nineRouterApiKey,
-              audioFile: f,
-            );
-            if (text.isNotEmpty) {
-              transcriptBuffer.writeln(text);
-            }
-          }
-          if (transcriptBuffer.isNotEmpty) {
-            effectivePrompt =
-                '$textPrompt\n\n=== TRANSKRIP AUDIO RAPAT ===\n${transcriptBuffer.toString().trim()}';
-          }
-        }
-      }
+    Future<ExtractedMomResult> runDirectAudio(File audioFile) async {
+      onProgress?.call('Mengirim audio langsung ke model 9Router (${config.nineRouterModel})...');
+      final ext = audioFile.path.split('.').last.toLowerCase();
+      final fmt = switch (ext) {
+        'mp3' => 'mp3',
+        'wav' => 'wav',
+        'aac' => 'aac',
+        'ogg' => 'ogg',
+        'flac' => 'flac',
+        _ => 'm4a',
+      };
+      final raw = await _nineRouter.createChatCompletion(
+        baseUrl: config.nineRouterBaseUrl,
+        apiKey: config.nineRouterApiKey,
+        model: config.nineRouterModel,
+        userText: textPrompt,
+        systemInstruction: systemPrompt,
+        images: images,
+        audioAttachment: (bytes: await audioFile.readAsBytes(), format: fmt),
+        jsonSchema: MomJsonSchemas.momExtractionSchema,
+        maxTokens: 6000,
+      );
+      return ExtractedMomResult.parseFromModelText(
+        raw,
+        fallbackTitle: fallbackTitle,
+        fallbackCategory: fallbackCategory,
+      );
     }
 
-    onProgress?.call('AI 9Router sedang menyusun MOM & Action Items...');
-    final raw = await _nineRouter.createChatCompletion(
-      baseUrl: config.nineRouterBaseUrl,
-      apiKey: config.nineRouterApiKey,
-      model: config.nineRouterModel,
-      userText: effectivePrompt,
-      systemInstruction: systemPrompt,
-      images: images,
-      audioAttachment: directAudio,
-      jsonSchema: MomJsonSchemas.momExtractionSchema,
-      maxTokens: 6000,
-    );
+    Future<ExtractedMomResult> runWhisperThenLlm() async {
+      onProgress?.call('Mentranskripsi audio lewat endpoint STT 9Router...');
+      final transcriptBuffer = StringBuffer();
+      for (final media in audioMedia) {
+        final f = File(media.localPath);
+        if (!await f.exists()) continue;
+        final text = await _nineRouter.transcribeAudio(
+          baseUrl: config.nineRouterBaseUrl,
+          apiKey: config.nineRouterApiKey,
+          audioFile: f,
+          sttModel: config.nineRouterSttModel,
+          mimeType: media.mimeType.isEmpty ? 'audio/mp4' : media.mimeType,
+        );
+        if (text.isNotEmpty) {
+          transcriptBuffer.writeln(text);
+        }
+      }
+      final effectivePrompt = transcriptBuffer.isNotEmpty
+          ? '$textPrompt\n\n=== TRANSKRIP AUDIO RAPAT ===\n${transcriptBuffer.toString().trim()}'
+          : textPrompt;
 
-    return ExtractedMomResult.parseFromModelText(
-      raw,
-      fallbackTitle: fallbackTitle,
-      fallbackCategory: fallbackCategory,
-    );
+      onProgress?.call('AI 9Router sedang menyusun MOM & Action Items...');
+      final raw = await _nineRouter.createChatCompletion(
+        baseUrl: config.nineRouterBaseUrl,
+        apiKey: config.nineRouterApiKey,
+        model: config.nineRouterModel,
+        userText: effectivePrompt,
+        systemInstruction: systemPrompt,
+        images: images,
+        jsonSchema: MomJsonSchemas.momExtractionSchema,
+        maxTokens: 6000,
+      );
+      return ExtractedMomResult.parseFromModelText(
+        raw,
+        fallbackTitle: fallbackTitle,
+        fallbackCategory: fallbackCategory,
+      );
+    }
+
+    // No audio attached (photos or text notes only)
+    if (audioMedia.isEmpty) {
+      onProgress?.call('AI 9Router sedang menyusun MOM & Action Items...');
+      final raw = await _nineRouter.createChatCompletion(
+        baseUrl: config.nineRouterBaseUrl,
+        apiKey: config.nineRouterApiKey,
+        model: config.nineRouterModel,
+        userText: textPrompt,
+        systemInstruction: systemPrompt,
+        images: images,
+        jsonSchema: MomJsonSchemas.momExtractionSchema,
+        maxTokens: 6000,
+      );
+      return ExtractedMomResult.parseFromModelText(
+        raw,
+        fallbackTitle: fallbackTitle,
+        fallbackCategory: fallbackCategory,
+      );
+    }
+
+    final firstAudio = File(audioMedia.first.localPath);
+    if (!await firstAudio.exists()) {
+      throw const AiException('File rekaman audio lokal tidak ditemukan.');
+    }
+
+    if (config.nineRouterAudioMode == NineRouterAudioMode.directAudio) {
+      return runDirectAudio(firstAudio);
+    }
+
+    if (config.nineRouterAudioMode == NineRouterAudioMode.whisperThenLlm) {
+      return runWhisperThenLlm();
+    }
+
+    // AUTO mode (default): try direct `input_audio` on user's chosen model first
+    // (works with Gemini/GPT-4o-audio Combos without needing a separate Whisper key!).
+    // If rejected, fall back to `/v1/audio/transcriptions` -> LLM, and if Gemini API Key
+    // is also configured as backup, inform clearly!
+    try {
+      return await runDirectAudio(firstAudio);
+    } on AiException catch (directErr) {
+      onProgress?.call(
+        'Model chat menolak input_audio, mencoba transkripsi STT 9Router...',
+      );
+      try {
+        return await runWhisperThenLlm();
+      } on AiException catch (sttErr) {
+        // Optional seamless backup: if user also saved a Gemini API Key, use it for audio!
+        if (config.geminiApiKey.trim().isNotEmpty) {
+          onProgress?.call(
+            '9Router tidak mendukung audio — beralih otomatis ke Gemini Multimodal...',
+          );
+          return _extractViaGemini(
+            config: config,
+            systemPrompt: systemPrompt,
+            textPrompt: textPrompt,
+            audioMedia: audioMedia,
+            imageMedia: imageMedia,
+            fallbackTitle: fallbackTitle,
+            fallbackCategory: fallbackCategory,
+            onProgress: onProgress,
+          );
+        }
+        throw AiException(
+          '9Router tidak dapat memproses audio langsung maupun via STT.\n'
+          '• Direct audio (${config.nineRouterModel}): ${directErr.message}\n'
+          '• STT (${config.nineRouterSttModel}): ${sttErr.message}\n\n'
+          'Solusi cepat: Pilih model multimodal audio (mis. Gemini) di 9Router, atau isi juga Gemini API Key di Pengaturan AI agar audio otomatis diproses dengan Gemini.',
+          statusCode: sttErr.statusCode ?? directErr.statusCode,
+        );
+      }
+    }
   }
 
   Future<String> composeFollowUpMessage({
