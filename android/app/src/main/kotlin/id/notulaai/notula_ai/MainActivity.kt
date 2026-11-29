@@ -1,0 +1,237 @@
+package id.notulaai.notula_ai
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaPlayer
+import android.os.Build
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterFragmentActivity() {
+    private val audioChannelName = "id.notulaai/audio"
+    private val micPermissionCode = 4102
+
+    private var pendingPermissionResult: MethodChannel.Result? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var playingPath: String? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, audioChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "hasMicPermission" -> {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        result.success(granted)
+                    }
+
+                    "requestMicPermission" -> {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            result.success(true)
+                            return@setMethodCallHandler
+                        }
+                        pendingPermissionResult?.success(false)
+                        pendingPermissionResult = result
+                        val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            if (ContextCompat.checkSelfPermission(
+                                    this,
+                                    Manifest.permission.POST_NOTIFICATIONS,
+                                ) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                perms.add(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                        ActivityCompat.requestPermissions(
+                            this,
+                            perms.toTypedArray(),
+                            micPermissionCode,
+                        )
+                    }
+
+                    "startRecording" -> {
+                        val path = call.argument<String>("path")
+                        val title = call.argument<String>("title") ?: "NotulaAI — Merekam Rapat"
+                        if (path.isNullOrEmpty()) {
+                            result.error("INVALID_PATH", "Path file audio kosong.", null)
+                            return@setMethodCallHandler
+                        }
+                        if (ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.RECORD_AUDIO,
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            result.error("NO_PERMISSION", "Izin mikrofon belum diberikan.", null)
+                            return@setMethodCallHandler
+                        }
+                        val intent = Intent(this, MeetingRecorderService::class.java).apply {
+                            action = MeetingRecorderService.ACTION_START
+                            putExtra(MeetingRecorderService.EXTRA_OUTPUT_PATH, path)
+                            putExtra(MeetingRecorderService.EXTRA_TITLE, title)
+                        }
+                        ContextCompat.startForegroundService(this, intent)
+                        result.success(true)
+                    }
+
+                    "pauseRecording" -> {
+                        val intent = Intent(this, MeetingRecorderService::class.java).apply {
+                            action = MeetingRecorderService.ACTION_PAUSE
+                        }
+                        startService(intent)
+                        result.success(true)
+                    }
+
+                    "resumeRecording" -> {
+                        val intent = Intent(this, MeetingRecorderService::class.java).apply {
+                            action = MeetingRecorderService.ACTION_RESUME
+                        }
+                        startService(intent)
+                        result.success(true)
+                    }
+
+                    "stopRecording" -> {
+                        val summary = MeetingRecorderService.stopSync()
+                        result.success(summary)
+                    }
+
+                    "getRecordingStatus" -> {
+                        result.success(
+                            mapOf(
+                                "isRecording" to MeetingRecorderService.isRecording,
+                                "isPaused" to MeetingRecorderService.isPaused,
+                                "elapsedSec" to MeetingRecorderService.getElapsedSeconds(),
+                                "amplitude" to MeetingRecorderService.getNormalizedAmplitude(),
+                                "path" to MeetingRecorderService.currentOutputPath,
+                                "title" to MeetingRecorderService.currentTitle,
+                                "lastError" to MeetingRecorderService.lastError,
+                            ),
+                        )
+                    }
+
+                    "playAudio" -> {
+                        val path = call.argument<String>("path")
+                        val seekMs = call.argument<Int>("seekMs") ?: 0
+                        if (path.isNullOrEmpty()) {
+                            result.error("INVALID_PATH", "Path file audio kosong.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            if (playingPath != path || mediaPlayer == null) {
+                                stopPlaybackInternal()
+                                val mp = MediaPlayer()
+                                mp.setDataSource(path)
+                                mp.prepare()
+                                mp.setOnCompletionListener {
+                                    // Keep instance for easy replay
+                                }
+                                mediaPlayer = mp
+                                playingPath = path
+                            }
+                            if (seekMs > 0) {
+                                mediaPlayer?.seekTo(seekMs)
+                            }
+                            mediaPlayer?.start()
+                            result.success(
+                                mapOf(
+                                    "durationMs" to (mediaPlayer?.duration ?: 0),
+                                    "positionMs" to (mediaPlayer?.currentPosition ?: 0),
+                                ),
+                            )
+                        } catch (e: Throwable) {
+                            stopPlaybackInternal()
+                            result.error("PLAY_FAILED", e.message ?: "Gagal memutar audio.", null)
+                        }
+                    }
+
+                    "pausePlayback" -> {
+                        try {
+                            if (mediaPlayer?.isPlaying == true) {
+                                mediaPlayer?.pause()
+                            }
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+
+                    "seekPlayback" -> {
+                        val positionMs = call.argument<Int>("positionMs") ?: 0
+                        try {
+                            mediaPlayer?.seekTo(positionMs)
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+
+                    "stopPlayback" -> {
+                        stopPlaybackInternal()
+                        result.success(true)
+                    }
+
+                    "getPlaybackStatus" -> {
+                        val mp = mediaPlayer
+                        result.success(
+                            mapOf(
+                                "isPlaying" to (mp?.isPlaying == true),
+                                "path" to playingPath,
+                                "positionMs" to (mp?.currentPosition ?: 0),
+                                "durationMs" to (mp?.duration ?: 0),
+                            ),
+                        )
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun stopPlaybackInternal() {
+        val mp = mediaPlayer
+        mediaPlayer = null
+        playingPath = null
+        if (mp != null) {
+            try {
+                if (mp.isPlaying) mp.stop()
+            } catch (_: Throwable) {
+            }
+            try {
+                mp.release()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == micPermissionCode) {
+            val micIndex = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
+            val granted = micIndex >= 0 &&
+                micIndex < grantResults.size &&
+                grantResults[micIndex] == PackageManager.PERMISSION_GRANTED
+            pendingPermissionResult?.success(granted)
+            pendingPermissionResult = null
+        }
+    }
+
+    override fun onDestroy() {
+        stopPlaybackInternal()
+        super.onDestroy()
+    }
+}

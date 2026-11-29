@@ -1,0 +1,640 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:notula_ai/core/database/app_database.dart';
+import 'package:notula_ai/core/security/secure_storage_service.dart';
+import 'package:notula_ai/core/utils/formatters.dart';
+import 'package:notula_ai/features/ai_engine/ai_models.dart';
+import 'package:notula_ai/features/ai_engine/gemini_mom_client.dart';
+import 'package:notula_ai/features/ai_engine/nine_router_mom_client.dart';
+
+class MomAiOrchestrator {
+  MomAiOrchestrator({
+    required this.keyStore,
+    GeminiMomClient? geminiClient,
+    NineRouterMomClient? nineRouterClient,
+  })  : _gemini = geminiClient ?? GeminiMomClient(),
+        _nineRouter = nineRouterClient ?? NineRouterMomClient();
+
+  final SecureKeyStore keyStore;
+  final GeminiMomClient _gemini;
+  final NineRouterMomClient _nineRouter;
+
+  Future<AiConfig> loadConfig() async {
+    final providerRaw = await keyStore.read(StorageKeys.aiProvider);
+    final geminiKey = await keyStore.read(StorageKeys.geminiApiKey) ?? '';
+    final geminiModel = await keyStore.read(StorageKeys.geminiModel) ??
+        GeminiModelOptions.hydrogen;
+    final nineUrl = await keyStore.read(StorageKeys.nineRouterBaseUrl) ??
+        NineRouterMomClient.defaultBaseUrl;
+    final nineKey = await keyStore.read(StorageKeys.nineRouterApiKey) ?? '';
+    final nineModel = await keyStore.read(StorageKeys.nineRouterModel) ?? '';
+    final audioModeRaw = await keyStore.read(StorageKeys.nineRouterAudioMode);
+
+    return AiConfig(
+      provider: providerRaw == 'nine_router'
+          ? AiProviderType.nineRouter
+          : AiProviderType.gemini,
+      geminiApiKey: geminiKey,
+      geminiModel:
+          geminiModel.isEmpty ? GeminiModelOptions.hydrogen : geminiModel,
+      nineRouterBaseUrl: nineUrl,
+      nineRouterApiKey: nineKey,
+      nineRouterModel: nineModel,
+      nineRouterAudioMode: audioModeRaw == 'direct_audio'
+          ? NineRouterAudioMode.directAudio
+          : NineRouterAudioMode.whisperThenLlm,
+    );
+  }
+
+  Future<void> saveConfig(AiConfig config) async {
+    await keyStore.write(
+      StorageKeys.aiProvider,
+      config.provider == AiProviderType.nineRouter ? 'nine_router' : 'gemini',
+    );
+    await keyStore.write(StorageKeys.geminiApiKey, config.geminiApiKey.trim());
+    await keyStore.write(StorageKeys.geminiModel, config.geminiModel.trim());
+    await keyStore.write(
+      StorageKeys.nineRouterBaseUrl,
+      config.nineRouterBaseUrl.trim(),
+    );
+    await keyStore.write(
+      StorageKeys.nineRouterApiKey,
+      config.nineRouterApiKey.trim(),
+    );
+    await keyStore.write(
+      StorageKeys.nineRouterModel,
+      config.nineRouterModel.trim(),
+    );
+    await keyStore.write(
+      StorageKeys.nineRouterAudioMode,
+      config.nineRouterAudioMode == NineRouterAudioMode.directAudio
+          ? 'direct_audio'
+          : 'whisper_then_llm',
+    );
+  }
+
+  Future<List<String>> listNineRouterModels({
+    required String baseUrl,
+    required String apiKey,
+  }) {
+    return _nineRouter.fetchAvailableModels(baseUrl: baseUrl, apiKey: apiKey);
+  }
+
+  Future<String> testConnection(AiConfig config) {
+    if (config.provider == AiProviderType.gemini) {
+      return _gemini.testConnection(
+        apiKey: config.geminiApiKey,
+        model: config.geminiModel,
+      );
+    }
+    return _nineRouter.testConnection(
+      baseUrl: config.nineRouterBaseUrl,
+      apiKey: config.nineRouterApiKey,
+      model: config.nineRouterModel,
+    );
+  }
+
+  Future<ExtractedMomResult> extractMom({
+    required DateTime heldAt,
+    required String initialTitle,
+    required String templateType,
+    required String captureMode,
+    required List<PeopleTableData> directoryPeople,
+    List<MeetingBookmarksTableData> bookmarks = const [],
+    List<MeetingMediaTableData> audioMedia = const [],
+    List<MeetingMediaTableData> imageMedia = const [],
+    String manualNotes = '',
+    void Function(String stepMessage)? onProgress,
+  }) async {
+    final config = await loadConfig();
+    if (!config.isConfigured) {
+      throw const AiException(
+        'Konfigurasi AI belum diatur. Buka tab Pengaturan → Pengaturan AI untuk memasukkan Gemini API Key atau 9Router.',
+      );
+    }
+
+    final systemPrompt = _buildMomSystemInstruction(templateType);
+    final textPrompt = _buildMomUserPrompt(
+      heldAt: heldAt,
+      initialTitle: initialTitle,
+      templateType: templateType,
+      captureMode: captureMode,
+      directoryPeople: directoryPeople,
+      bookmarks: bookmarks,
+      manualNotes: manualNotes,
+    );
+
+    if (config.provider == AiProviderType.gemini) {
+      return _extractViaGemini(
+        config: config,
+        systemPrompt: systemPrompt,
+        textPrompt: textPrompt,
+        audioMedia: audioMedia,
+        imageMedia: imageMedia,
+        fallbackTitle: initialTitle,
+        fallbackCategory: templateType,
+        onProgress: onProgress,
+      );
+    }
+
+    return _extractViaNineRouter(
+      config: config,
+      systemPrompt: systemPrompt,
+      textPrompt: textPrompt,
+      audioMedia: audioMedia,
+      imageMedia: imageMedia,
+      fallbackTitle: initialTitle,
+      fallbackCategory: templateType,
+      onProgress: onProgress,
+    );
+  }
+
+  Future<ExtractedMomResult> _extractViaGemini({
+    required AiConfig config,
+    required String systemPrompt,
+    required String textPrompt,
+    required List<MeetingMediaTableData> audioMedia,
+    required List<MeetingMediaTableData> imageMedia,
+    required String fallbackTitle,
+    required String fallbackCategory,
+    void Function(String stepMessage)? onProgress,
+  }) async {
+    final inputParts = <Map<String, dynamic>>[
+      {'type': 'text', 'text': textPrompt},
+    ];
+    final uploadedFileNames = <String>[];
+
+    try {
+      for (final media in audioMedia) {
+        final file = File(media.localPath);
+        if (!await file.exists()) continue;
+        final size = await file.length();
+        final mime = media.mimeType.isEmpty ? 'audio/m4a' : media.mimeType;
+
+        if (size > GeminiMomClient.inlineAudioLimitBytes) {
+          onProgress?.call(
+            'Mengunggah rekaman audio (${AppFormatters.fileSize(size)}) ke Gemini Files API...',
+          );
+          final uploaded = await _gemini.uploadFile(
+            apiKey: config.geminiApiKey,
+            file: file,
+            mimeType: mime,
+            displayName: 'notula_meeting_${media.id}',
+          );
+          if (uploaded.name.isNotEmpty) {
+            uploadedFileNames.add(uploaded.name);
+          }
+          inputParts.add({
+            'type': 'audio',
+            'uri': uploaded.uri,
+            'mime_type': uploaded.mimeType,
+          });
+        } else {
+          onProgress?.call('Menyiapkan audio untuk analisa AI...');
+          final bytes = await file.readAsBytes();
+          inputParts.add({
+            'type': 'audio',
+            'data': base64Encode(bytes),
+            'mime_type': mime,
+          });
+        }
+      }
+
+      for (final media in imageMedia) {
+        final file = File(media.localPath);
+        if (!await file.exists()) continue;
+        final bytes = await file.readAsBytes();
+        inputParts.add({
+          'type': 'image',
+          'data': base64Encode(bytes),
+          'mime_type': media.mimeType.isEmpty ? 'image/jpeg' : media.mimeType,
+        });
+      }
+
+      onProgress?.call('AI sedang menyusun MOM, Keputusan, & Action Items...');
+      final raw = await _gemini.createInteraction(
+        apiKey: config.geminiApiKey,
+        model: config.geminiModel,
+        input: inputParts,
+        systemInstruction: systemPrompt,
+        jsonSchema: MomJsonSchemas.momExtractionSchema,
+        maxOutputTokens: 8192,
+      );
+
+      return ExtractedMomResult.parseFromModelText(
+        raw,
+        fallbackTitle: fallbackTitle,
+        fallbackCategory: fallbackCategory,
+      );
+    } finally {
+      for (final fileName in uploadedFileNames) {
+        await _gemini.deleteUploadedFile(
+          apiKey: config.geminiApiKey,
+          fileName: fileName,
+        );
+      }
+    }
+  }
+
+  Future<ExtractedMomResult> _extractViaNineRouter({
+    required AiConfig config,
+    required String systemPrompt,
+    required String textPrompt,
+    required List<MeetingMediaTableData> audioMedia,
+    required List<MeetingMediaTableData> imageMedia,
+    required String fallbackTitle,
+    required String fallbackCategory,
+    void Function(String stepMessage)? onProgress,
+  }) async {
+    final images = <({Uint8List bytes, String mimeType})>[];
+    for (final media in imageMedia) {
+      final file = File(media.localPath);
+      if (!await file.exists()) continue;
+      images.add((
+        bytes: await file.readAsBytes(),
+        mimeType: media.mimeType.isEmpty ? 'image/jpeg' : media.mimeType,
+      ));
+    }
+
+    var effectivePrompt = textPrompt;
+    ({Uint8List bytes, String format})? directAudio;
+
+    if (audioMedia.isNotEmpty) {
+      final firstAudio = File(audioMedia.first.localPath);
+      if (await firstAudio.exists()) {
+        if (config.nineRouterAudioMode == NineRouterAudioMode.directAudio) {
+          onProgress?.call('Mengirim audio langsung ke model 9Router...');
+          final ext = firstAudio.path.split('.').last.toLowerCase();
+          directAudio = (
+            bytes: await firstAudio.readAsBytes(),
+            format: ext == 'mp3' ? 'mp3' : (ext == 'wav' ? 'wav' : 'm4a'),
+          );
+        } else {
+          onProgress?.call('Mentranskripsi audio lewat endpoint STT 9Router...');
+          final transcriptBuffer = StringBuffer();
+          for (final media in audioMedia) {
+            final f = File(media.localPath);
+            if (!await f.exists()) continue;
+            final text = await _nineRouter.transcribeAudio(
+              baseUrl: config.nineRouterBaseUrl,
+              apiKey: config.nineRouterApiKey,
+              audioFile: f,
+            );
+            if (text.isNotEmpty) {
+              transcriptBuffer.writeln(text);
+            }
+          }
+          if (transcriptBuffer.isNotEmpty) {
+            effectivePrompt =
+                '$textPrompt\n\n=== TRANSKRIP AUDIO RAPAT ===\n${transcriptBuffer.toString().trim()}';
+          }
+        }
+      }
+    }
+
+    onProgress?.call('AI 9Router sedang menyusun MOM & Action Items...');
+    final raw = await _nineRouter.createChatCompletion(
+      baseUrl: config.nineRouterBaseUrl,
+      apiKey: config.nineRouterApiKey,
+      model: config.nineRouterModel,
+      userText: effectivePrompt,
+      systemInstruction: systemPrompt,
+      images: images,
+      audioAttachment: directAudio,
+      jsonSchema: MomJsonSchemas.momExtractionSchema,
+      maxTokens: 6000,
+    );
+
+    return ExtractedMomResult.parseFromModelText(
+      raw,
+      fallbackTitle: fallbackTitle,
+      fallbackCategory: fallbackCategory,
+    );
+  }
+
+  Future<String> composeFollowUpMessage({
+    required ActionItemWithContext item,
+    required String tone,
+    String managerName = '',
+  }) async {
+    final config = await loadConfig();
+    if (!config.isConfigured) {
+      return buildOfflineFollowUpTemplate(
+        item: item,
+        tone: tone,
+        managerName: managerName,
+      );
+    }
+
+    final meetingTitle = item.meeting?.title ?? 'rapat sebelumnya';
+    final meetingDate = item.meeting != null
+        ? AppFormatters.shortDate(item.meeting!.heldAt)
+        : '';
+    final dueLabel = item.action.dueDate != null
+        ? AppFormatters.fullDate(item.action.dueDate!)
+        : 'segera';
+    final toneDesc = switch (tone) {
+      'FIRM' =>
+        'Tegas, lugas, dan profesional (untuk deadline besok/hari ini/terlambat) namun tetap menjaga hubungan baik antar-manager.',
+      'BOD_UPDATE' =>
+        'Laporan/update eksekutif yang sangat ringkas dan sopan untuk level BOD/Direksi.',
+      _ =>
+        'Kolaboratif, hangat, dan profesional untuk rekan sesama Manager departemen lain.',
+    };
+
+    final prompt = '''
+Buatkan 1 pesan WhatsApp singkat (maksimal 5-6 baris) berbahasa Indonesia korporat yang natural dan siap kirim (tanpa subjek, tanpa tanda kutip pembungkus).
+
+Konteks:
+- Nada bahasa: $toneDesc
+- Penerima / PIC: ${item.displayPicName}${item.displayDepartment.isNotEmpty ? ' (Dept ${item.displayDepartment})' : ''}
+- Rapat asal: "$meetingTitle"${meetingDate.isNotEmpty ? ' pada $meetingDate' : ''}
+- Action Item: ${item.action.title}
+${item.action.detail.isNotEmpty ? '- Detail: ${item.action.detail}\n' : ''}- Target Tenggat: $dueLabel
+- Status saat ini: ${AppFormatters.statusLabel(item.action.status)}
+- Sudah pernah di-follow-up sebelumnya: ${item.followUpCount} kali
+${managerName.isNotEmpty ? '- Pengirim: $managerName\n' : ''}
+Langsung tulis isi pesannya saja.
+''';
+
+    try {
+      return await _runSimpleTextPrompt(config: config, prompt: prompt);
+    } catch (_) {
+      return buildOfflineFollowUpTemplate(
+        item: item,
+        tone: tone,
+        managerName: managerName,
+      );
+    }
+  }
+
+  static String buildOfflineFollowUpTemplate({
+    required ActionItemWithContext item,
+    required String tone,
+    String managerName = '',
+  }) {
+    final pic = item.displayPicName;
+    final meetingTitle = item.meeting?.title ?? 'rapat kita';
+    final meetingDate = item.meeting != null
+        ? ' (${AppFormatters.shortDate(item.meeting!.heldAt)})'
+        : '';
+    final dueText = item.action.dueDate != null
+        ? AppFormatters.shortDate(item.action.dueDate!)
+        : 'sesuai kesepakatan';
+    final badge = AppFormatters.deadlineBadge(item.action.dueDate);
+
+    if (tone == 'BOD_UPDATE') {
+      return 'Selamat pagi/siang Bapak/Ibu $pic,\n\n'
+          'Izin menyampaikan update terkait arahan pada *$meetingTitle*$meetingDate mengenai:\n'
+          '• *${item.action.title}* (Target: $dueText)\n\n'
+          'Mohon arahan lebih lanjut apabila ada penyesuaian sebelum tenggat tersebut. Terima kasih.'
+          '${managerName.isNotEmpty ? '\n— $managerName' : ''}';
+    }
+
+    if (tone == 'FIRM') {
+      final urgency = badge.isOverdue
+          ? 'yang saat ini telah melewati tenggat ($dueText)'
+          : 'dengan target *$dueText*';
+      return 'Halo $pic,\n\n'
+          'Izin follow-up kembali hasil *$meetingTitle*$meetingDate untuk poin:\n'
+          '• *${item.action.title}* $urgency.\n\n'
+          'Mohon update progres terkininya hari ini agar bisa kami laporkan/sinkronkan sebelum rapat berikutnya. Terima kasih.';
+    }
+
+    return 'Halo $pic,\n\n'
+        'Izin follow-up santai hasil *$meetingTitle*$meetingDate terkait:\n'
+        '• *${item.action.title}* (target: $dueText).\n\n'
+        'Bagaimana progresnya sejauh ini? Kabari jika ada hal dari tim kami yang perlu dibantu agar lancar. Terima kasih!';
+  }
+
+  Future<String> generatePreMeetingBrief({
+    required String seriesName,
+    required List<ActionItemWithContext> openActions,
+    MeetingsTableData? lastMeeting,
+  }) async {
+    if (openActions.isEmpty && lastMeeting == null) {
+      return 'Belum ada riwayat rapat atau Action Item terbuka di seri "$seriesName". Siap memulai rapat baru dengan bersih!';
+    }
+
+    final lines = StringBuffer();
+    if (lastMeeting != null) {
+      lines.writeln(
+        'Rapat terakhir: ${lastMeeting.title} (${AppFormatters.shortDate(lastMeeting.heldAt)})',
+      );
+      if (lastMeeting.executiveSummary.isNotEmpty) {
+        lines.writeln('Ringkasan terakhir: ${lastMeeting.executiveSummary}');
+      }
+    }
+    lines.writeln('Action Item yang MASIH TERBUKA / TERLAMBAT:');
+    for (final a in openActions) {
+      final badge = AppFormatters.deadlineBadge(a.action.dueDate);
+      lines.writeln(
+        '- [${badge.label}] ${a.action.title} | PIC: ${a.displayPicName} (${a.displayDepartment}) | Status: ${a.action.status} | Follow-up: ${a.followUpCount}x',
+      );
+    }
+
+    final config = await loadConfig();
+    if (!config.isConfigured) {
+      return _offlinePreMeetingBrief(seriesName, openActions, lastMeeting);
+    }
+
+    final prompt = '''
+Anda adalah asisten eksekutif seorang Manager yang akan segera masuk ke ruang rapat "$seriesName".
+Susun "Contekan Pembuka Rapat (Pre-Meeting Brief)" dalam Bahasa Indonesia yang tajam, singkat, dan langsung bisa dibacakan di 5 menit pertama rapat:
+1. Ringkasan singkat status tindak lanjut sebelumnya.
+2. Daftar poin prioritas yang WAJIB ditagih (urutkan dari yang paling terlambat / berdampak tinggi).
+3. 3-5 pertanyaan tindak lanjut yang sopan namun tegas untuk tiap PIC/Departemen.
+
+Data historis:
+${lines.toString()}
+''';
+
+    try {
+      return await _runSimpleTextPrompt(config: config, prompt: prompt);
+    } catch (_) {
+      return _offlinePreMeetingBrief(seriesName, openActions, lastMeeting);
+    }
+  }
+
+  String _offlinePreMeetingBrief(
+    String seriesName,
+    List<ActionItemWithContext> openActions,
+    MeetingsTableData? lastMeeting,
+  ) {
+    final buf = StringBuffer();
+    buf.writeln('PRE-MEETING BRIEF — $seriesName');
+    if (lastMeeting != null) {
+      buf.writeln(
+        'Rapat terakhir: ${lastMeeting.title} (${AppFormatters.shortDate(lastMeeting.heldAt)})',
+      );
+    }
+    final overdue =
+        openActions.where((a) => a.isOverdueAt(DateTime.now())).toList();
+    buf.writeln(
+      '\nRingkasan: ${openActions.length} tugas masih terbuka (${overdue.length} terlambat).',
+    );
+    buf.writeln('\nPoin wajib ditagih di awal rapat:');
+    for (var i = 0; i < openActions.length; i++) {
+      final a = openActions[i];
+      final badge = AppFormatters.deadlineBadge(a.action.dueDate);
+      buf.writeln(
+        '${i + 1}. ${a.action.title} — PIC: ${a.displayPicName} [${badge.label}]',
+      );
+    }
+    return buf.toString().trim();
+  }
+
+  Future<String> askMeetingMemory({
+    required String question,
+    required List<MeetingDetailBundle> meetings,
+  }) async {
+    final config = await loadConfig();
+    if (!config.isConfigured) {
+      throw const AiException(
+        'Atur Gemini API Key atau 9Router di Pengaturan AI untuk menggunakan fitur Tanya Riwayat Rapat.',
+      );
+    }
+    if (meetings.isEmpty) {
+      return 'Belum ada data rapat tersimpan. Rekam atau buat MOM pertama Anda terlebih dahulu.';
+    }
+
+    final contextBuf = StringBuffer();
+    for (final b in meetings.take(30)) {
+      contextBuf.writeln(
+        '=== [${b.meeting.momCode}] ${b.meeting.title} | ${AppFormatters.shortDate(b.meeting.heldAt)} | Kategori: ${b.meeting.templateType} ===',
+      );
+      if (b.meeting.executiveSummary.isNotEmpty) {
+        contextBuf.writeln('Ringkasan: ${b.meeting.executiveSummary}');
+      }
+      if (b.decisions.isNotEmpty) {
+        contextBuf.writeln('Keputusan:');
+        for (final d in b.decisions) {
+          contextBuf.writeln('- ${d.content}');
+        }
+      }
+      if (b.actions.isNotEmpty) {
+        contextBuf.writeln('Action Items:');
+        for (final a in b.actions) {
+          final due = a.action.dueDate != null
+              ? AppFormatters.isoDate(a.action.dueDate!)
+              : 'tanpa tenggat';
+          contextBuf.writeln(
+            '- ${a.action.title} | PIC: ${a.displayPicName} (${a.displayDepartment}) | Tenggat: $due | Status: ${a.action.status}',
+          );
+        }
+      }
+      contextBuf.writeln();
+    }
+
+    final prompt = '''
+Jawab pertanyaan Manager berikut BERDASARKAN HANYA data riwayat rapat di bawah ini.
+- Selalu sertakan sitasi kode & tanggal rapat (contoh: [MOM/2026/11/001 — 28 Nov 2026]).
+- Jika informasi tidak ditemukan di riwayat rapat, katakan terus terang bahwa belum tercatat di MOM mana pun.
+- Jawab padat, terstruktur dengan poin, dalam Bahasa Indonesia profesional.
+
+Pertanyaan: $question
+
+=== RIWAYAT MOM PERUSAHAAN ===
+${contextBuf.toString()}
+''';
+
+    return _runSimpleTextPrompt(config: config, prompt: prompt);
+  }
+
+  Future<String> _runSimpleTextPrompt({
+    required AiConfig config,
+    required String prompt,
+  }) {
+    if (config.provider == AiProviderType.gemini) {
+      return _gemini.createInteraction(
+        apiKey: config.geminiApiKey,
+        model: config.geminiModel,
+        input: prompt,
+        maxOutputTokens: 2048,
+      );
+    }
+    return _nineRouter.createChatCompletion(
+      baseUrl: config.nineRouterBaseUrl,
+      apiKey: config.nineRouterApiKey,
+      model: config.nineRouterModel,
+      userText: prompt,
+      maxTokens: 2048,
+    );
+  }
+
+  String _buildMomSystemInstruction(String templateType) {
+    final styleFocus = templateType == 'BOD'
+        ? '''Gaya Template: RAPAT BOD (DIREKSI).
+- Ringkasan eksekutif sangat padat, strategis, menyorot angka, keputusan, dan arahan BOD.
+- Pisahkan jelas antara Keputusan Final (hal yang sudah disetujui BOD) vs Action Item (tugas pelaksanaannya).'''
+        : '''Gaya Template: KOORDINASI ANTAR-MANAGER (CROSS-DEPARTMENT).
+- Soroti kesepakatan operasional antar-departemen, ketergantungan/handover, dan PIC tunggal untuk setiap tugas.
+- Catat isu lintas tim yang belum tuntas ke dalam risks_and_blockers atau parking_lot.''';
+
+    return '''
+Anda adalah Chief-of-Staff & Notulis Eksekutif profesional di perusahaan Indonesia yang sangat ahli menyusun Minutes of Meeting (MOM) dari rekaman audio rapat (Bahasa Indonesia, Inggris, maupun campuran keduanya), voice debrief, atau foto papan tulis/catatan.
+
+$styleFocus
+
+Aturan Ketat Ekstraksi:
+1. Setiap Action Item WAJIB konkret (dimulai kata kerja aksi, mis. "Finalisasi revisi RAB...", "Kirim laporan SLA...").
+2. Cocokkan nama PIC ke daftar Direktori Peserta yang diberikan bila cocok atau mirip (termasuk panggilan Pak/Bu/Mas/Mbak atau alias). Jika tugas adalah tanggung jawab pengguna ("Saya"), set `is_my_task: true`.
+3. Konversikan tenggat waktu relatif ("Jumat depan", "akhir bulan", "H+3", "lusa", "besok") menjadi tanggal ISO pasti `YYYY-MM-DD` berdasarkan tanggal rapat yang diberikan. Jika benar-benar tidak disebut, isi string kosong `""`.
+4. Jangan mengarang fakta, angka, atau tenggat yang tidak pernah dibahas.
+5. Gunakan Bahasa Indonesia bisnis yang rapi, bersih, dan siap dibagikan ke BOD dan sesama Manager.
+''';
+  }
+
+  String _buildMomUserPrompt({
+    required DateTime heldAt,
+    required String initialTitle,
+    required String templateType,
+    required String captureMode,
+    required List<PeopleTableData> directoryPeople,
+    required List<MeetingBookmarksTableData> bookmarks,
+    required String manualNotes,
+  }) {
+    final buf = StringBuffer();
+    buf.writeln('=== METADATA RAPAT ===');
+    buf.writeln(
+      'Tanggal Rapat: ${AppFormatters.fullDate(heldAt)} (ISO: ${AppFormatters.isoDate(heldAt)})',
+    );
+    buf.writeln('Judul Awal: $initialTitle');
+    buf.writeln('Mode Tangkap: ${AppFormatters.captureModeLabel(captureMode)}');
+    buf.writeln('Template Target: $templateType');
+
+    if (directoryPeople.isNotEmpty) {
+      buf.writeln(
+        '\n=== KAMUS DIREKTORI PESERTA / PIC (Gunakan nama persis ini jika cocok) ===',
+      );
+      for (final p in directoryPeople) {
+        final selfTag = p.isSelf ? ' [INI SAYA / PENGGUNA APP]' : '';
+        final aliasText = p.aliases.isNotEmpty ? ' | Alias: ${p.aliases}' : '';
+        buf.writeln(
+          '- ${p.name} | Jabatan: ${AppFormatters.roleLabel(p.role)} | Dept: ${p.department}$aliasText$selfTag',
+        );
+      }
+    }
+
+    if (bookmarks.isNotEmpty) {
+      buf.writeln('\n=== PENANDA MOMEN PENTING (BOOKMARKS SAAT RAPAT) ===');
+      for (final b in bookmarks) {
+        buf.writeln(
+          '- Menit ${AppFormatters.duration(b.offsetSec)} [${b.tag}] ${b.note}',
+        );
+      }
+    }
+
+    if (manualNotes.trim().isNotEmpty) {
+      buf.writeln('\n=== CATATAN / TEKS TAMBAHAN ===');
+      buf.writeln(manualNotes.trim());
+    }
+
+    buf.writeln(
+      '\nAnalisa seluruh input (audio, foto, dan catatan di atas) lalu hasilkan JSON MOM terstruktur sesuai skema.',
+    );
+    return buf.toString();
+  }
+}

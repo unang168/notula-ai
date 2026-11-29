@@ -1,0 +1,52 @@
+# NotulaAI — Asisten MOM & Action Accountability untuk Manager (Offline-First + AI BYOK)
+
+**NotulaAI** adalah aplikasi mobile Flutter (*Android-first*, siap iOS) yang dirancang khusus untuk **Manager yang sering rapat dengan BOD maupun antar-Manager departemen lain** agar setiap keputusan rapat tidak pernah menguap dan benar-benar tereksekusi.
+
+---
+
+## Unduh APK (Gratis via GitHub Releases)
+
+👉 Unduh versi terbaru di **[Halaman Releases NotulaAI](https://github.com/unang168/notula-ai/releases/latest)** lalu pilih file **`NotulaAI-v1.0.0-arm64-v8a.apk`** (untuk sebagian besar HP Android modern 64-bit).
+
+### Cara Install di HP Android
+1. Unduh file `NotulaAI-v1.0.0-arm64-v8a.apk` dari menu **Releases** di HP Android Anda.
+2. Ketuk file APK hasil unduhan.
+3. Jika Android menampilkan peringatan keamanan, pilih **Setelan / Settings** → aktifkan **Izinkan dari sumber ini (*Install unknown apps*)** untuk browser/File Manager Anda.
+4. Ketuk **Install** dan buka **NotulaAI**.
+
+> **Catatan Update di Masa Depan:** Semua rilis resmi ditandatangani dengan *release keystore* yang sama sehingga saat ada versi baru (`v1.0.1`, `v1.1.0`, dst.), Anda cukup mengunduh dan meng-install APK baru langsung di atas versi lama **tanpa kehilangan data**.
+
+---
+
+## Fitur Utama
+
+- **100% Offline-First & Single-Player First:** Seluruh data MOM, keputusan, action item, dan direktori PIC tersimpan lokal di SQLite (Drift) HP Anda. BOD dan Manager lain **tidak wajib install aplikasi** — hasil MOM & follow-up mengalir langsung lewat **WhatsApp & PDF Formal**.
+- **3 Mode Tangkap Rapat (*Zero-Friction Capture*):**
+  1. **Rekam Live + 1-Tap Moment Bookmark:** Rekaman audio AAC `.m4a` (16 kHz / 48 kbps Mono) berjalan aman di *background* via Android *Foreground Service* (layar terkunci tetap merekam) + tombol cepat tandai `Keputusan`, `Action Item`, dan `Penting` tanpa perlu mengetik.
+  2. **Voice Debrief Pasca-Rapat (Mode BOD Sensitif):** Tanpa merekam rapat langsung — cukup cerita 60–120 detik seusai rapat, AI langsung menyusun MOM formal lengkap dengan PIC dan tenggat waktu.
+  3. **Multimodal Scan & Import:** Foto papan tulis/slide/catatan (otomatis terkompresi) atau import rekaman audio Zoom/Teams (`.m4a`, `.mp3`, `.wav`, dll.).
+- **AI BYOK Fleksibel (Gemini API & 9Router):**
+  - **Gemini Interactions API + Files API:** Pemrosesan audio panjang + foto whiteboard sekaligus dalam 1 panggilan multimodal dengan *structured JSON output*. File audio sementara di Gemini Files API **otomatis dihapus segera setelah ekstraksi selesai** demi menjaga kerahasiaan rapat BOD.
+  - **9Router / OpenAI-Compatible:** Muat daftar model otomatis (`/v1/models`), mendukung 2 tahap (`/v1/audio/transcriptions` → `/v1/chat/completions`) maupun `input_audio` langsung.
+- **Review Cepat 30 Detik & Distribusi 1 Ketuk:**
+  - Verifikasi PIC (dipetakan otomatis dari **Direktori BOD & Manager** termasuk panggilan/alias), tenggat waktu, serta tandai item/catatan **Privat** agar tidak pernah bocor saat di-share.
+  - **Share WhatsApp 3 Mode:** *MOM Lengkap*, *Action Items Saja*, atau *Dikelompokkan per PIC*.
+  - **Export PDF Formal A4:** Dilengkapi kop perusahaan, kode dokumen otomatis (`MOM/YYYY/MM/NNN`), lencana *Konfidensial*, daftar peserta, tabel keputusan, tabel Action Plan berstatus warna, dan blok tanda tangan penyusun.
+- **Accountability & Anti-Lupa Engine:**
+  - **Action Tracker:** Pisahkan `Tugas Saya` vs `Delegasi (PIC Lain)` vs `Terlambat (Overdue)`, kelompokkan per PIC, geser kanan untuk tandai selesai, serta export deadline ke Kalender (`.ics`).
+  - **AI Follow-Up Composer (*Tone-Aware*):** Draf pesan WA siap kirim dengan 3 pilihan nada (`Rekan Manager`, `Tegas H-0`, `Update BOD`), langsung membuka chat WA PIC terkait (`wa.me`) beserta catatan riwayat penagihan (*Follow-Up Log*).
+  - **Notifikasi Lokal Android:** Pengingat otomatis **H-2**, **H-1**, **Hari-H**, dan **Morning Briefing** hari kerja walaupun aplikasi tertutup.
+  - **Meeting Series, Auto Carry-Over & Pre-Meeting Brief:** Tugas belum selesai otomatis terbawa ke rapat seri berikutnya + contekan pembuka rapat 1 layar sebelum masuk ruang rapat.
+  - **Tanya Memori Rapat (AI Q&A):** Ajukan pertanyaan lintas seluruh riwayat MOM lengkap dengan sitasi kode & tanggal rapat.
+- **Keamanan Korporat & Mode Gelap:** Kunci PIN 6 digit + Biometrik (*auto-lock*), kebijakan **Auto-Delete Audio** (*setelah MOM Final* atau *setelah 7 hari*), dukungan Mode Gelap/Terang/Sistem berkontras tinggi, serta **Backup & Restore Terenkripsi (`.notula` — PBKDF2 + AES-256-GCM)**.
+
+---
+
+## Cara Build APK (via Docker `flutter-dev`)
+
+```bash
+docker exec -w /workspace/notula_ai flutter-dev flutter pub get
+docker exec -w /workspace/notula_ai flutter-dev dart run build_runner build
+docker exec -w /workspace/notula_ai flutter-dev flutter test
+docker exec -w /workspace/notula_ai flutter-dev flutter build apk --release --split-per-abi --target-platform android-arm64
+```
