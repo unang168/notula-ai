@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:notula_ai/core/database/app_database.dart';
+import 'package:notula_ai/core/providers/app_providers.dart';
 import 'package:notula_ai/core/utils/formatters.dart';
 import 'package:notula_ai/features/ai_engine/ai_models.dart';
 import 'package:path/path.dart' as p;
@@ -186,6 +187,9 @@ class MomExportService {
   static Future<Uint8List> buildFormalPdf(
     MeetingDetailBundle bundle, {
     String companyName = '',
+    String companySubtitle = '',
+    String companyLogoPath = '',
+    Uint8List? companyLogoBytes,
     String preparedByName = '',
     String preparedByDept = '',
   }) async {
@@ -198,6 +202,20 @@ class MomExportService {
     final speakerAnalysis =
         SpeakerAnalysisResult.tryParseJsonString(m.speakerAnalysisJson);
 
+    pw.MemoryImage? logoImage;
+    try {
+      Uint8List? rawLogo = companyLogoBytes;
+      if (rawLogo == null && companyLogoPath.trim().isNotEmpty) {
+        final f = File(companyLogoPath);
+        if (await f.exists()) {
+          rawLogo = await f.readAsBytes();
+        }
+      }
+      if (rawLogo != null && rawLogo.isNotEmpty) {
+        logoImage = pw.MemoryImage(rawLogo);
+      }
+    } catch (_) {}
+
     final navy = PdfColor.fromHex('#16325B');
     final slate = PdfColor.fromHex('#475569');
     final lightBg = PdfColor.fromHex('#F1F5F9');
@@ -205,6 +223,9 @@ class MomExportService {
     final red = PdfColor.fromHex('#DC2626');
     final green = PdfColor.fromHex('#059669');
     final amber = PdfColor.fromHex('#D97706');
+    final hasLetterhead = logoImage != null ||
+        companyName.trim().isNotEmpty ||
+        companySubtitle.trim().isNotEmpty;
 
     final pdf = pw.Document(
       title: 'MOM - ${m.title}',
@@ -214,7 +235,7 @@ class MomExportService {
     pdf.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.fromLTRB(32, 32, 32, 36),
+        margin: const pw.EdgeInsets.fromLTRB(32, 28, 32, 36),
         footer: (ctx) => pw.Container(
           padding: const pw.EdgeInsets.only(top: 8),
           decoration: pw.BoxDecoration(
@@ -224,7 +245,7 @@ class MomExportService {
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
               pw.Text(
-                '${m.momCode.isNotEmpty ? m.momCode : 'MOM'} | Dibuat dengan NotulaAI',
+                '${m.momCode.isNotEmpty ? m.momCode : 'MOM'} | ${companyName.trim().isNotEmpty ? companyName.trim() : 'NotulaAI'}',
                 style: pw.TextStyle(fontSize: 8, color: slate),
               ),
               pw.Text(
@@ -235,41 +256,136 @@ class MomExportService {
           ),
         ),
         build: (ctx) => [
-          // Header banner
+          // Corporate Letterhead (Kop Perusahaan) on crisp white background so any logo pops cleanly
+          if (hasLetterhead) ...[
+            pw.Container(
+              padding: const pw.EdgeInsets.only(bottom: 10),
+              decoration: pw.BoxDecoration(
+                border: pw.Border(
+                  bottom: pw.BorderSide(color: navy, width: 2.0),
+                ),
+              ),
+              child: pw.Row(
+                crossAxisAlignment: pw.CrossAxisAlignment.center,
+                children: [
+                  if (logoImage != null) ...[
+                    pw.Container(
+                      width: 52,
+                      height: 52,
+                      alignment: pw.Alignment.centerLeft,
+                      child: pw.Image(
+                        logoImage,
+                        fit: pw.BoxFit.contain,
+                        height: 48,
+                        width: 48,
+                      ),
+                    ),
+                    pw.SizedBox(width: 12),
+                  ],
+                  pw.Expanded(
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        if (companyName.trim().isNotEmpty)
+                          pw.Text(
+                            companyName.trim().toUpperCase(),
+                            style: pw.TextStyle(
+                              color: navy,
+                              fontSize: 14,
+                              fontWeight: pw.FontWeight.bold,
+                              letterSpacing: 0.6,
+                            ),
+                          ),
+                        if (companySubtitle.trim().isNotEmpty) ...[
+                          pw.SizedBox(height: 2),
+                          pw.Text(
+                            companySubtitle.trim(),
+                            style: pw.TextStyle(
+                              color: slate,
+                              fontSize: 8.5,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.end,
+                    children: [
+                      if (m.momCode.isNotEmpty)
+                        pw.Container(
+                          padding: const pw.EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: pw.BoxDecoration(
+                            color: lightBg,
+                            borderRadius: pw.BorderRadius.circular(4),
+                            border: pw.Border.all(color: navy, width: 0.8),
+                          ),
+                          child: pw.Text(
+                            m.momCode,
+                            style: pw.TextStyle(
+                              color: navy,
+                              fontSize: 9,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      if (m.isConfidential) ...[
+                        pw.SizedBox(height: 4),
+                        pw.Container(
+                          padding: const pw.EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: pw.BoxDecoration(
+                            color: red,
+                            borderRadius: pw.BorderRadius.circular(4),
+                          ),
+                          child: pw.Text(
+                            'KONFIDENSIAL',
+                            style: pw.TextStyle(
+                              color: PdfColors.white,
+                              fontSize: 7,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            pw.SizedBox(height: 10),
+          ],
+
+          // Executive Document Title Banner
           pw.Container(
-            padding: const pw.EdgeInsets.all(14),
+            padding: const pw.EdgeInsets.symmetric(horizontal: 14, vertical: 11),
             decoration: pw.BoxDecoration(
               color: navy,
               borderRadius: pw.BorderRadius.circular(6),
             ),
             child: pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              crossAxisAlignment: pw.CrossAxisAlignment.center,
               children: [
                 pw.Expanded(
                   child: pw.Column(
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
-                      if (companyName.trim().isNotEmpty)
-                        pw.Text(
-                          companyName.trim().toUpperCase(),
-                          style: pw.TextStyle(
-                            color: PdfColors.grey300,
-                            fontSize: 9,
-                            fontWeight: pw.FontWeight.bold,
-                            letterSpacing: 1,
-                          ),
-                        ),
-                      pw.SizedBox(height: 2),
                       pw.Text(
                         'MINUTES OF MEETING (MOM)',
                         style: pw.TextStyle(
                           color: PdfColors.white,
-                          fontSize: 16,
+                          fontSize: 13.5,
                           fontWeight: pw.FontWeight.bold,
+                          letterSpacing: 0.5,
                         ),
                       ),
-                      pw.SizedBox(height: 4),
+                      pw.SizedBox(height: 3),
                       pw.Text(
                         m.title,
                         style: const pw.TextStyle(
@@ -280,51 +396,52 @@ class MomExportService {
                     ],
                   ),
                 ),
-                pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.end,
-                  children: [
-                    if (m.momCode.isNotEmpty)
-                      pw.Container(
-                        padding: const pw.EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: pw.BoxDecoration(
-                          color: PdfColors.white,
-                          borderRadius: pw.BorderRadius.circular(4),
-                        ),
-                        child: pw.Text(
-                          m.momCode,
-                          style: pw.TextStyle(
-                            color: navy,
-                            fontSize: 9,
-                            fontWeight: pw.FontWeight.bold,
+                if (!hasLetterhead)
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.end,
+                    children: [
+                      if (m.momCode.isNotEmpty)
+                        pw.Container(
+                          padding: const pw.EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
                           ),
-                        ),
-                      ),
-                    if (m.isConfidential) ...[
-                      pw.SizedBox(height: 4),
-                      pw.Container(
-                        padding: const pw.EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: pw.BoxDecoration(
-                          color: red,
-                          borderRadius: pw.BorderRadius.circular(4),
-                        ),
-                        child: pw.Text(
-                          'KONFIDENSIAL',
-                          style: pw.TextStyle(
+                          decoration: pw.BoxDecoration(
                             color: PdfColors.white,
-                            fontSize: 7,
-                            fontWeight: pw.FontWeight.bold,
+                            borderRadius: pw.BorderRadius.circular(4),
+                          ),
+                          child: pw.Text(
+                            m.momCode,
+                            style: pw.TextStyle(
+                              color: navy,
+                              fontSize: 9,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
                           ),
                         ),
-                      ),
+                      if (m.isConfidential) ...[
+                        pw.SizedBox(height: 4),
+                        pw.Container(
+                          padding: const pw.EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: pw.BoxDecoration(
+                            color: red,
+                            borderRadius: pw.BorderRadius.circular(4),
+                          ),
+                          child: pw.Text(
+                            'KONFIDENSIAL',
+                            style: pw.TextStyle(
+                              color: PdfColors.white,
+                              fontSize: 7,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
+                  ),
               ],
             ),
           ),
@@ -619,7 +736,21 @@ class MomExportService {
       ),
     );
 
-    return pdf.save();
+    try {
+      return await pdf.save();
+    } catch (_) {
+      if (logoImage != null) {
+        // Fallback cleanly without logo if user uploaded an unsupported image codec
+        return buildFormalPdf(
+          bundle,
+          companyName: companyName,
+          companySubtitle: companySubtitle,
+          preparedByName: preparedByName,
+          preparedByDept: preparedByDept,
+        );
+      }
+      rethrow;
+    }
   }
 
   static pw.Widget _pdfSectionTitle(String title, PdfColor color) {
@@ -692,25 +823,136 @@ class MomExportService {
     );
   }
 
-  static Future<File> shareFormalPdf(
-    MeetingDetailBundle bundle, {
-    String companyName = '',
-    String preparedByName = '',
-    String preparedByDept = '',
+  static Future<Directory> _ensurePdfArchiveDir() async {
+    final docs = await getApplicationDocumentsDirectory();
+    final dir = Directory(p.join(docs.path, 'notula_pdfs'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  /// Generates (or regenerates) a formal A4 PDF using the latest [profile]
+  /// letterhead master data, stores it cleanly in local archive storage, and
+  /// records its path & letterhead version in Drift.
+  static Future<File> generateAndArchivePdf({
+    required AppDatabase db,
+    required MeetingDetailBundle bundle,
+    required CompanyProfile profile,
   }) async {
     final bytes = await buildFormalPdf(
       bundle,
-      companyName: companyName,
-      preparedByName: preparedByName,
-      preparedByDept: preparedByDept,
+      companyName: profile.companyName,
+      companySubtitle: profile.companySubtitle,
+      companyLogoPath: profile.companyLogoPath,
+      preparedByName: profile.managerName,
+      preparedByDept: profile.managerDepartment,
     );
-    final tempDir = await getTemporaryDirectory();
+    final dir = await _ensurePdfArchiveDir();
     final safeCode = bundle.meeting.momCode
         .replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final fileName =
-        '${safeCode.isEmpty ? 'MOM' : safeCode}_${DateTime.now().millisecondsSinceEpoch}.pdf';
-    final file = File(p.join(tempDir.path, fileName));
+    final shortId = bundle.meeting.id.length >= 8
+        ? bundle.meeting.id.substring(0, 8)
+        : bundle.meeting.id;
+    final fileName = '${safeCode.isEmpty ? 'MOM' : safeCode}_$shortId.pdf';
+    final file = File(p.join(dir.path, fileName));
     await file.writeAsBytes(bytes, flush: true);
+
+    await db.updateMeetingHeader(
+      meetingId: bundle.meeting.id,
+      lastPdfPath: file.path,
+      lastPdfGeneratedAt: DateTime.now(),
+      lastPdfLetterheadVersion: profile.letterheadVersion,
+    );
+    return file;
+  }
+
+  /// Batch-regenerates PDFs after letterhead master data changes.
+  /// When [includeAllMeetings] is false, regenerates meetings that already had
+  /// an archived PDF; when true, generates/updates PDFs for every stored meeting.
+  static Future<int> regenerateAllPdfs({
+    required AppDatabase db,
+    required CompanyProfile profile,
+    bool includeAllMeetings = false,
+    void Function(int completed, int total)? onProgress,
+  }) async {
+    final summaries = await db.getMeetingsWithSummary();
+    final targets = includeAllMeetings
+        ? summaries
+        : summaries
+            .where((s) => s.meeting.lastPdfPath.trim().isNotEmpty)
+            .toList();
+
+    var done = 0;
+    for (final s in targets) {
+      final detail = await db.getMeetingDetail(s.meeting.id);
+      if (detail != null) {
+        await generateAndArchivePdf(
+          db: db,
+          bundle: detail,
+          profile: profile,
+        );
+        done++;
+        onProgress?.call(done, targets.length);
+      }
+    }
+    return done;
+  }
+
+  static Future<File> shareFormalPdf(
+    MeetingDetailBundle bundle, {
+    AppDatabase? db,
+    CompanyProfile? profile,
+    String companyName = '',
+    String companySubtitle = '',
+    String companyLogoPath = '',
+    String preparedByName = '',
+    String preparedByDept = '',
+    bool forceRegenerate = true,
+  }) async {
+    final effectiveProfile = profile ??
+        CompanyProfile(
+          companyName: companyName,
+          companySubtitle: companySubtitle,
+          companyLogoPath: companyLogoPath,
+          managerName: preparedByName,
+          managerDepartment: preparedByDept,
+        );
+
+    final File file;
+    if (db != null) {
+      final existingPath = bundle.meeting.lastPdfPath;
+      final isUpToDate = !forceRegenerate &&
+          existingPath.isNotEmpty &&
+          File(existingPath).existsSync() &&
+          bundle.meeting.lastPdfLetterheadVersion >=
+              effectiveProfile.letterheadVersion;
+      if (isUpToDate) {
+        file = File(existingPath);
+      } else {
+        file = await generateAndArchivePdf(
+          db: db,
+          bundle: bundle,
+          profile: effectiveProfile,
+        );
+      }
+    } else {
+      final bytes = await buildFormalPdf(
+        bundle,
+        companyName: effectiveProfile.companyName,
+        companySubtitle: effectiveProfile.companySubtitle,
+        companyLogoPath: effectiveProfile.companyLogoPath,
+        preparedByName: effectiveProfile.managerName,
+        preparedByDept: effectiveProfile.managerDepartment,
+      );
+      final tempDir = await getTemporaryDirectory();
+      final safeCode = bundle.meeting.momCode
+          .replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final fileName =
+          '${safeCode.isEmpty ? 'MOM' : safeCode}_${DateTime.now().millisecondsSinceEpoch}.pdf';
+      file = File(p.join(tempDir.path, fileName));
+      await file.writeAsBytes(bytes, flush: true);
+    }
 
     await SharePlus.instance.share(
       ShareParams(

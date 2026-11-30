@@ -10,6 +10,7 @@ import 'package:notula_ai/core/security/secure_storage_service.dart';
 import 'package:notula_ai/core/theme/app_theme.dart';
 import 'package:notula_ai/features/directory/directory_screen.dart';
 import 'package:notula_ai/features/settings/ai_settings_screen.dart';
+import 'package:notula_ai/features/settings/company_letterhead_screen.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -50,97 +51,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _bioEnabled = bio;
       _canBio = canBio;
     });
-  }
-
-  Future<void> _editCompanyProfile(CompanyProfile current) async {
-    final compCtrl = TextEditingController(text: current.companyName);
-    final nameCtrl = TextEditingController(text: current.managerName);
-    final deptCtrl = TextEditingController(text: current.managerDepartment);
-    var audioPolicy = current.autoDeleteAudioPolicy;
-
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Profil Manager & Kop PDF'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: compCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Nama Perusahaan (Kop PDF & WA)',
-                    hintText: 'PT Maju Bersama Nusantara',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Nama Anda (Penyusun MOM)',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: deptCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Departemen / Jabatan',
-                    hintText: 'Operations Manager',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: audioPolicy,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Kebijakan Auto-Delete Audio',
-                  ),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'never',
-                      child: Text('Simpan manual (tidak auto-hapus)'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'after_final',
-                      child: Text('Hapus segera setelah MOM Final (BOD Safe)'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'after_7_days',
-                      child: Text('Hapus otomatis setelah 7 hari'),
-                    ),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setModalState(() => audioPolicy = v);
-                  },
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Batal'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Simpan'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (saved == true) {
-      await ref.read(companyProfileProvider.notifier).save(
-            CompanyProfile(
-              companyName: compCtrl.text.trim(),
-              managerName: nameCtrl.text.trim(),
-              managerDepartment: deptCtrl.text.trim(),
-              autoDeleteAudioPolicy: audioPolicy,
-            ),
-          );
-    }
   }
 
   Future<void> _setupPinDialog() async {
@@ -409,18 +319,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     color: AppColors.tealAccent(context),
                   ),
                   title: const Text(
-                    'Profil Perusahaan, Kop PDF & Audio',
+                    'Kop PDF, Logo Perusahaan & Audio',
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   subtitle: Text(
                     [
                       if (profile.companyName.isNotEmpty) profile.companyName,
+                      if (profile.companyLogoPath.isNotEmpty &&
+                          File(profile.companyLogoPath).existsSync())
+                        'Logo aktif',
                       if (profile.managerName.isNotEmpty) profile.managerName,
                       'Audio: ${profile.autoDeleteAudioPolicy}',
                     ].join(' • '),
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => _editCompanyProfile(profile),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const CompanyLetterheadScreen(),
+                      ),
+                    );
+                  },
                 ),
               ],
             ),

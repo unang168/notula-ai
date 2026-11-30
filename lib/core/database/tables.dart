@@ -57,6 +57,9 @@ class MeetingsTable extends Table {
   TextColumn get transcriptText => text().withDefault(const Constant(''))();
   IntColumn get detectedSpeakerCount => integer().withDefault(const Constant(0))();
   TextColumn get speakerAnalysisJson => text().withDefault(const Constant(''))();
+  TextColumn get lastPdfPath => text().withDefault(const Constant(''))();
+  DateTimeColumn get lastPdfGeneratedAt => dateTime().nullable()();
+  IntColumn get lastPdfLetterheadVersion => integer().withDefault(const Constant(0))();
   TextColumn get status => text().withDefault(const Constant('DRAFT'))();
   BoolColumn get isConfidential => boolean().withDefault(const Constant(false))();
   DateTimeColumn get audioDeletedAt => dateTime().nullable()();

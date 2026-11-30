@@ -98,6 +98,8 @@ void main() {
         transcriptText: '',
         detectedSpeakerCount: 0,
         speakerAnalysisJson: '',
+        lastPdfPath: '',
+        lastPdfLetterheadVersion: 0,
         status: 'FINAL',
         isConfidential: true,
         createdAt: now,
@@ -181,6 +183,8 @@ void main() {
         detectedSpeakerCount: 2,
         speakerAnalysisJson:
             '{"estimated_participant_count":2,"speakers":[{"speaker_label":"Pembicara 1","matched_person_name":"Andi","department":"Ops","estimated_talk_share_percent":60,"key_points":["Fokus percepatan gudang"]}]}',
+        lastPdfPath: '',
+        lastPdfLetterheadVersion: 0,
         status: 'FINAL',
         isConfidential: true,
         createdAt: now,

@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:notula_ai/core/database/app_database.dart';
+import 'package:notula_ai/core/providers/app_providers.dart';
 import 'package:notula_ai/core/theme/app_theme.dart';
 import 'package:notula_ai/features/ai_engine/mom_ai_orchestrator.dart';
 import 'package:notula_ai/features/export/mom_export_service.dart';
@@ -24,6 +27,8 @@ void main() {
       detectedSpeakerCount: 3,
       speakerAnalysisJson:
           '{"estimated_participant_count":3,"speakers":[{"speaker_label":"Pembicara 1","matched_person_name":"Ratna Wijaya","department":"Finance","estimated_talk_share_percent":50,"key_points":["Target efisiensi 12% mulai Desember"],"stances_or_commitments":"Menyetujui plafon anggaran"}]}',
+      lastPdfPath: '',
+      lastPdfLetterheadVersion: 0,
       status: 'FINAL',
       isConfidential: true,
       createdAt: now,
@@ -83,15 +88,38 @@ void main() {
       ],
     );
 
+    // Real PNG logo bytes from app branding asset to verify letterhead PDF embedding
+    final sampleLogoPng = File('assets/branding/notula_ai_icon.png').readAsBytesSync();
+
     final bytes = await MomExportService.buildFormalPdf(
       bundle,
       companyName: 'PT Maju Nusantara',
+      companySubtitle: 'Jl. Sudirman Kav. 10, Jakarta',
+      companyLogoBytes: sampleLogoPng,
       preparedByName: 'Erwin',
       preparedByDept: 'Operations',
     );
     expect(bytes.length, greaterThan(1000));
     // PDF header magic "%PDF"
     expect(String.fromCharCodes(bytes.take(4)), '%PDF');
+  });
+
+  test('CompanyProfile detects letterhead master changes cleanly', () {
+    const base = CompanyProfile(
+      companyName: 'PT Lama',
+      companyLogoPath: '/tmp/logo1.png',
+    );
+    const sameLetterheadDifferentAudio = CompanyProfile(
+      companyName: 'PT Lama',
+      companyLogoPath: '/tmp/logo1.png',
+      autoDeleteAudioPolicy: 'after_final',
+    );
+    const changedLogo = CompanyProfile(
+      companyName: 'PT Lama',
+      companyLogoPath: '/tmp/logo2.png',
+    );
+    expect(base.hasLetterheadChangedComparedTo(sameLetterheadDifferentAudio), isFalse);
+    expect(base.hasLetterheadChangedComparedTo(changedLogo), isTrue);
   });
 
   test('offline follow-up templates adapt cleanly for PEER, FIRM, and BOD_UPDATE', () {

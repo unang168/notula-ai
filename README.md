@@ -6,10 +6,10 @@
 
 ## Unduh APK (Gratis via GitHub Releases)
 
-👉 Unduh versi terbaru di **[Halaman Releases NotulaAI](https://github.com/unang168/notula-ai/releases/latest)** lalu pilih file **`NotulaAI-v1.1.0-arm64-v8a.apk`** (untuk sebagian besar HP Android modern 64-bit).
+👉 Unduh versi terbaru di **[Halaman Releases NotulaAI](https://github.com/unang168/notula-ai/releases/latest)** lalu pilih file **`NotulaAI-v1.2.0-arm64-v8a.apk`** (untuk sebagian besar HP Android modern 64-bit).
 
 ### Cara Install di HP Android
-1. Unduh file `NotulaAI-v1.1.0-arm64-v8a.apk` dari menu **Releases** di HP Android Anda.
+1. Unduh file `NotulaAI-v1.2.0-arm64-v8a.apk` dari menu **Releases** di HP Android Anda.
 2. Ketuk file APK hasil unduhan.
 3. Jika Android menampilkan peringatan keamanan, pilih **Setelan / Settings** → aktifkan **Izinkan dari sumber ini (*Install unknown apps*)** untuk browser/File Manager Anda.
 4. Ketuk **Install** dan buka **NotulaAI**.
@@ -35,7 +35,7 @@
 - **Review Cepat 30 Detik & Distribusi 1 Ketuk:**
   - Verifikasi PIC (dipetakan otomatis dari **Direktori BOD & Manager** termasuk panggilan/alias), tenggat waktu, serta tandai item/catatan **Privat** agar tidak pernah bocor saat di-share.
   - **Share WhatsApp 4 Mode:** *MOM Lengkap*, *Action Items Saja*, *Per PIC*, atau *Per Suara/Pembicara*.
-  - **Export PDF Formal A4:** Dilengkapi kop perusahaan, kode dokumen otomatis (`MOM/YYYY/MM/NNN`), lencana *Konfidensial*, daftar peserta, tabel keputusan, tabel Action Plan berstatus warna, dan blok tanda tangan penyusun.
+  - **Export PDF Formal A4 Ber-Kop & Logo Perusahaan:** Upload logo perusahaan (PNG transparan/JPG), nama & subjudul/alamat perusahaan dengan pratinjau langsung, kode dokumen otomatis (`MOM/YYYY/MM/NNN`), lencana *Konfidensial*, daftar peserta, pembahasan per peserta, tabel keputusan & Action Plan, serta **Regenerate PDF (satuan & massal)** otomatis ketika data master kop/logo diperbarui.
 - **Accountability & Anti-Lupa Engine:**
   - **Action Tracker:** Pisahkan `Tugas Saya` vs `Delegasi (PIC Lain)` vs `Terlambat (Overdue)`, kelompokkan per PIC, geser kanan untuk tandai selesai, serta export deadline ke Kalender (`.ics`).
   - **AI Follow-Up Composer (*Tone-Aware*):** Draf pesan WA siap kirim dengan 3 pilihan nada (`Rekan Manager`, `Tegas H-0`, `Update BOD`), langsung membuka chat WA PIC terkait (`wa.me`) beserta catatan riwayat penagihan (*Follow-Up Log*).

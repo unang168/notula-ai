@@ -1396,6 +1396,41 @@ class $MeetingsTableTable extends MeetingsTable
         requiredDuringInsert: false,
         defaultValue: const Constant(''),
       );
+  static const VerificationMeta _lastPdfPathMeta = const VerificationMeta(
+    'lastPdfPath',
+  );
+  @override
+  late final GeneratedColumn<String> lastPdfPath = GeneratedColumn<String>(
+    'last_pdf_path',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _lastPdfGeneratedAtMeta =
+      const VerificationMeta('lastPdfGeneratedAt');
+  @override
+  late final GeneratedColumn<DateTime> lastPdfGeneratedAt =
+      GeneratedColumn<DateTime>(
+        'last_pdf_generated_at',
+        aliasedName,
+        true,
+        type: DriftSqlType.dateTime,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _lastPdfLetterheadVersionMeta =
+      const VerificationMeta('lastPdfLetterheadVersion');
+  @override
+  late final GeneratedColumn<int> lastPdfLetterheadVersion =
+      GeneratedColumn<int>(
+        'last_pdf_letterhead_version',
+        aliasedName,
+        false,
+        type: DriftSqlType.int,
+        requiredDuringInsert: false,
+        defaultValue: const Constant(0),
+      );
   static const VerificationMeta _statusMeta = const VerificationMeta('status');
   @override
   late final GeneratedColumn<String> status = GeneratedColumn<String>(
@@ -1472,6 +1507,9 @@ class $MeetingsTableTable extends MeetingsTable
     transcriptText,
     detectedSpeakerCount,
     speakerAnalysisJson,
+    lastPdfPath,
+    lastPdfGeneratedAt,
+    lastPdfLetterheadVersion,
     status,
     isConfidential,
     audioDeletedAt,
@@ -1607,6 +1645,33 @@ class $MeetingsTableTable extends MeetingsTable
         ),
       );
     }
+    if (data.containsKey('last_pdf_path')) {
+      context.handle(
+        _lastPdfPathMeta,
+        lastPdfPath.isAcceptableOrUnknown(
+          data['last_pdf_path']!,
+          _lastPdfPathMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_pdf_generated_at')) {
+      context.handle(
+        _lastPdfGeneratedAtMeta,
+        lastPdfGeneratedAt.isAcceptableOrUnknown(
+          data['last_pdf_generated_at']!,
+          _lastPdfGeneratedAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_pdf_letterhead_version')) {
+      context.handle(
+        _lastPdfLetterheadVersionMeta,
+        lastPdfLetterheadVersion.isAcceptableOrUnknown(
+          data['last_pdf_letterhead_version']!,
+          _lastPdfLetterheadVersionMeta,
+        ),
+      );
+    }
     if (data.containsKey('status')) {
       context.handle(
         _statusMeta,
@@ -1716,6 +1781,18 @@ class $MeetingsTableTable extends MeetingsTable
         DriftSqlType.string,
         data['${effectivePrefix}speaker_analysis_json'],
       )!,
+      lastPdfPath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_pdf_path'],
+      )!,
+      lastPdfGeneratedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}last_pdf_generated_at'],
+      ),
+      lastPdfLetterheadVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_pdf_letterhead_version'],
+      )!,
       status: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}status'],
@@ -1762,6 +1839,9 @@ class MeetingsTableData extends DataClass
   final String transcriptText;
   final int detectedSpeakerCount;
   final String speakerAnalysisJson;
+  final String lastPdfPath;
+  final DateTime? lastPdfGeneratedAt;
+  final int lastPdfLetterheadVersion;
   final String status;
   final bool isConfidential;
   final DateTime? audioDeletedAt;
@@ -1783,6 +1863,9 @@ class MeetingsTableData extends DataClass
     required this.transcriptText,
     required this.detectedSpeakerCount,
     required this.speakerAnalysisJson,
+    required this.lastPdfPath,
+    this.lastPdfGeneratedAt,
+    required this.lastPdfLetterheadVersion,
     required this.status,
     required this.isConfidential,
     this.audioDeletedAt,
@@ -1809,6 +1892,13 @@ class MeetingsTableData extends DataClass
     map['transcript_text'] = Variable<String>(transcriptText);
     map['detected_speaker_count'] = Variable<int>(detectedSpeakerCount);
     map['speaker_analysis_json'] = Variable<String>(speakerAnalysisJson);
+    map['last_pdf_path'] = Variable<String>(lastPdfPath);
+    if (!nullToAbsent || lastPdfGeneratedAt != null) {
+      map['last_pdf_generated_at'] = Variable<DateTime>(lastPdfGeneratedAt);
+    }
+    map['last_pdf_letterhead_version'] = Variable<int>(
+      lastPdfLetterheadVersion,
+    );
     map['status'] = Variable<String>(status);
     map['is_confidential'] = Variable<bool>(isConfidential);
     if (!nullToAbsent || audioDeletedAt != null) {
@@ -1838,6 +1928,11 @@ class MeetingsTableData extends DataClass
       transcriptText: Value(transcriptText),
       detectedSpeakerCount: Value(detectedSpeakerCount),
       speakerAnalysisJson: Value(speakerAnalysisJson),
+      lastPdfPath: Value(lastPdfPath),
+      lastPdfGeneratedAt: lastPdfGeneratedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastPdfGeneratedAt),
+      lastPdfLetterheadVersion: Value(lastPdfLetterheadVersion),
       status: Value(status),
       isConfidential: Value(isConfidential),
       audioDeletedAt: audioDeletedAt == null && nullToAbsent
@@ -1873,6 +1968,13 @@ class MeetingsTableData extends DataClass
       speakerAnalysisJson: serializer.fromJson<String>(
         json['speakerAnalysisJson'],
       ),
+      lastPdfPath: serializer.fromJson<String>(json['lastPdfPath']),
+      lastPdfGeneratedAt: serializer.fromJson<DateTime?>(
+        json['lastPdfGeneratedAt'],
+      ),
+      lastPdfLetterheadVersion: serializer.fromJson<int>(
+        json['lastPdfLetterheadVersion'],
+      ),
       status: serializer.fromJson<String>(json['status']),
       isConfidential: serializer.fromJson<bool>(json['isConfidential']),
       audioDeletedAt: serializer.fromJson<DateTime?>(json['audioDeletedAt']),
@@ -1899,6 +2001,11 @@ class MeetingsTableData extends DataClass
       'transcriptText': serializer.toJson<String>(transcriptText),
       'detectedSpeakerCount': serializer.toJson<int>(detectedSpeakerCount),
       'speakerAnalysisJson': serializer.toJson<String>(speakerAnalysisJson),
+      'lastPdfPath': serializer.toJson<String>(lastPdfPath),
+      'lastPdfGeneratedAt': serializer.toJson<DateTime?>(lastPdfGeneratedAt),
+      'lastPdfLetterheadVersion': serializer.toJson<int>(
+        lastPdfLetterheadVersion,
+      ),
       'status': serializer.toJson<String>(status),
       'isConfidential': serializer.toJson<bool>(isConfidential),
       'audioDeletedAt': serializer.toJson<DateTime?>(audioDeletedAt),
@@ -1923,6 +2030,9 @@ class MeetingsTableData extends DataClass
     String? transcriptText,
     int? detectedSpeakerCount,
     String? speakerAnalysisJson,
+    String? lastPdfPath,
+    Value<DateTime?> lastPdfGeneratedAt = const Value.absent(),
+    int? lastPdfLetterheadVersion,
     String? status,
     bool? isConfidential,
     Value<DateTime?> audioDeletedAt = const Value.absent(),
@@ -1944,6 +2054,12 @@ class MeetingsTableData extends DataClass
     transcriptText: transcriptText ?? this.transcriptText,
     detectedSpeakerCount: detectedSpeakerCount ?? this.detectedSpeakerCount,
     speakerAnalysisJson: speakerAnalysisJson ?? this.speakerAnalysisJson,
+    lastPdfPath: lastPdfPath ?? this.lastPdfPath,
+    lastPdfGeneratedAt: lastPdfGeneratedAt.present
+        ? lastPdfGeneratedAt.value
+        : this.lastPdfGeneratedAt,
+    lastPdfLetterheadVersion:
+        lastPdfLetterheadVersion ?? this.lastPdfLetterheadVersion,
     status: status ?? this.status,
     isConfidential: isConfidential ?? this.isConfidential,
     audioDeletedAt: audioDeletedAt.present
@@ -1985,6 +2101,15 @@ class MeetingsTableData extends DataClass
       speakerAnalysisJson: data.speakerAnalysisJson.present
           ? data.speakerAnalysisJson.value
           : this.speakerAnalysisJson,
+      lastPdfPath: data.lastPdfPath.present
+          ? data.lastPdfPath.value
+          : this.lastPdfPath,
+      lastPdfGeneratedAt: data.lastPdfGeneratedAt.present
+          ? data.lastPdfGeneratedAt.value
+          : this.lastPdfGeneratedAt,
+      lastPdfLetterheadVersion: data.lastPdfLetterheadVersion.present
+          ? data.lastPdfLetterheadVersion.value
+          : this.lastPdfLetterheadVersion,
       status: data.status.present ? data.status.value : this.status,
       isConfidential: data.isConfidential.present
           ? data.isConfidential.value
@@ -2015,6 +2140,9 @@ class MeetingsTableData extends DataClass
           ..write('transcriptText: $transcriptText, ')
           ..write('detectedSpeakerCount: $detectedSpeakerCount, ')
           ..write('speakerAnalysisJson: $speakerAnalysisJson, ')
+          ..write('lastPdfPath: $lastPdfPath, ')
+          ..write('lastPdfGeneratedAt: $lastPdfGeneratedAt, ')
+          ..write('lastPdfLetterheadVersion: $lastPdfLetterheadVersion, ')
           ..write('status: $status, ')
           ..write('isConfidential: $isConfidential, ')
           ..write('audioDeletedAt: $audioDeletedAt, ')
@@ -2025,7 +2153,7 @@ class MeetingsTableData extends DataClass
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     momCode,
     seriesId,
@@ -2041,12 +2169,15 @@ class MeetingsTableData extends DataClass
     transcriptText,
     detectedSpeakerCount,
     speakerAnalysisJson,
+    lastPdfPath,
+    lastPdfGeneratedAt,
+    lastPdfLetterheadVersion,
     status,
     isConfidential,
     audioDeletedAt,
     createdAt,
     updatedAt,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2066,6 +2197,9 @@ class MeetingsTableData extends DataClass
           other.transcriptText == this.transcriptText &&
           other.detectedSpeakerCount == this.detectedSpeakerCount &&
           other.speakerAnalysisJson == this.speakerAnalysisJson &&
+          other.lastPdfPath == this.lastPdfPath &&
+          other.lastPdfGeneratedAt == this.lastPdfGeneratedAt &&
+          other.lastPdfLetterheadVersion == this.lastPdfLetterheadVersion &&
           other.status == this.status &&
           other.isConfidential == this.isConfidential &&
           other.audioDeletedAt == this.audioDeletedAt &&
@@ -2089,6 +2223,9 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
   final Value<String> transcriptText;
   final Value<int> detectedSpeakerCount;
   final Value<String> speakerAnalysisJson;
+  final Value<String> lastPdfPath;
+  final Value<DateTime?> lastPdfGeneratedAt;
+  final Value<int> lastPdfLetterheadVersion;
   final Value<String> status;
   final Value<bool> isConfidential;
   final Value<DateTime?> audioDeletedAt;
@@ -2111,6 +2248,9 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     this.transcriptText = const Value.absent(),
     this.detectedSpeakerCount = const Value.absent(),
     this.speakerAnalysisJson = const Value.absent(),
+    this.lastPdfPath = const Value.absent(),
+    this.lastPdfGeneratedAt = const Value.absent(),
+    this.lastPdfLetterheadVersion = const Value.absent(),
     this.status = const Value.absent(),
     this.isConfidential = const Value.absent(),
     this.audioDeletedAt = const Value.absent(),
@@ -2134,6 +2274,9 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     this.transcriptText = const Value.absent(),
     this.detectedSpeakerCount = const Value.absent(),
     this.speakerAnalysisJson = const Value.absent(),
+    this.lastPdfPath = const Value.absent(),
+    this.lastPdfGeneratedAt = const Value.absent(),
+    this.lastPdfLetterheadVersion = const Value.absent(),
     this.status = const Value.absent(),
     this.isConfidential = const Value.absent(),
     this.audioDeletedAt = const Value.absent(),
@@ -2161,6 +2304,9 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     Expression<String>? transcriptText,
     Expression<int>? detectedSpeakerCount,
     Expression<String>? speakerAnalysisJson,
+    Expression<String>? lastPdfPath,
+    Expression<DateTime>? lastPdfGeneratedAt,
+    Expression<int>? lastPdfLetterheadVersion,
     Expression<String>? status,
     Expression<bool>? isConfidential,
     Expression<DateTime>? audioDeletedAt,
@@ -2186,6 +2332,11 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
         'detected_speaker_count': detectedSpeakerCount,
       if (speakerAnalysisJson != null)
         'speaker_analysis_json': speakerAnalysisJson,
+      if (lastPdfPath != null) 'last_pdf_path': lastPdfPath,
+      if (lastPdfGeneratedAt != null)
+        'last_pdf_generated_at': lastPdfGeneratedAt,
+      if (lastPdfLetterheadVersion != null)
+        'last_pdf_letterhead_version': lastPdfLetterheadVersion,
       if (status != null) 'status': status,
       if (isConfidential != null) 'is_confidential': isConfidential,
       if (audioDeletedAt != null) 'audio_deleted_at': audioDeletedAt,
@@ -2211,6 +2362,9 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     Value<String>? transcriptText,
     Value<int>? detectedSpeakerCount,
     Value<String>? speakerAnalysisJson,
+    Value<String>? lastPdfPath,
+    Value<DateTime?>? lastPdfGeneratedAt,
+    Value<int>? lastPdfLetterheadVersion,
     Value<String>? status,
     Value<bool>? isConfidential,
     Value<DateTime?>? audioDeletedAt,
@@ -2234,6 +2388,10 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
       transcriptText: transcriptText ?? this.transcriptText,
       detectedSpeakerCount: detectedSpeakerCount ?? this.detectedSpeakerCount,
       speakerAnalysisJson: speakerAnalysisJson ?? this.speakerAnalysisJson,
+      lastPdfPath: lastPdfPath ?? this.lastPdfPath,
+      lastPdfGeneratedAt: lastPdfGeneratedAt ?? this.lastPdfGeneratedAt,
+      lastPdfLetterheadVersion:
+          lastPdfLetterheadVersion ?? this.lastPdfLetterheadVersion,
       status: status ?? this.status,
       isConfidential: isConfidential ?? this.isConfidential,
       audioDeletedAt: audioDeletedAt ?? this.audioDeletedAt,
@@ -2293,6 +2451,19 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
         speakerAnalysisJson.value,
       );
     }
+    if (lastPdfPath.present) {
+      map['last_pdf_path'] = Variable<String>(lastPdfPath.value);
+    }
+    if (lastPdfGeneratedAt.present) {
+      map['last_pdf_generated_at'] = Variable<DateTime>(
+        lastPdfGeneratedAt.value,
+      );
+    }
+    if (lastPdfLetterheadVersion.present) {
+      map['last_pdf_letterhead_version'] = Variable<int>(
+        lastPdfLetterheadVersion.value,
+      );
+    }
     if (status.present) {
       map['status'] = Variable<String>(status.value);
     }
@@ -2332,6 +2503,9 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
           ..write('transcriptText: $transcriptText, ')
           ..write('detectedSpeakerCount: $detectedSpeakerCount, ')
           ..write('speakerAnalysisJson: $speakerAnalysisJson, ')
+          ..write('lastPdfPath: $lastPdfPath, ')
+          ..write('lastPdfGeneratedAt: $lastPdfGeneratedAt, ')
+          ..write('lastPdfLetterheadVersion: $lastPdfLetterheadVersion, ')
           ..write('status: $status, ')
           ..write('isConfidential: $isConfidential, ')
           ..write('audioDeletedAt: $audioDeletedAt, ')
@@ -6119,6 +6293,9 @@ typedef $$MeetingsTableTableCreateCompanionBuilder =
       Value<String> transcriptText,
       Value<int> detectedSpeakerCount,
       Value<String> speakerAnalysisJson,
+      Value<String> lastPdfPath,
+      Value<DateTime?> lastPdfGeneratedAt,
+      Value<int> lastPdfLetterheadVersion,
       Value<String> status,
       Value<bool> isConfidential,
       Value<DateTime?> audioDeletedAt,
@@ -6143,6 +6320,9 @@ typedef $$MeetingsTableTableUpdateCompanionBuilder =
       Value<String> transcriptText,
       Value<int> detectedSpeakerCount,
       Value<String> speakerAnalysisJson,
+      Value<String> lastPdfPath,
+      Value<DateTime?> lastPdfGeneratedAt,
+      Value<int> lastPdfLetterheadVersion,
       Value<String> status,
       Value<bool> isConfidential,
       Value<DateTime?> audioDeletedAt,
@@ -6232,6 +6412,21 @@ class $$MeetingsTableTableFilterComposer
 
   ColumnFilters<String> get speakerAnalysisJson => $composableBuilder(
     column: $table.speakerAnalysisJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastPdfPath => $composableBuilder(
+    column: $table.lastPdfPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get lastPdfGeneratedAt => $composableBuilder(
+    column: $table.lastPdfGeneratedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastPdfLetterheadVersion => $composableBuilder(
+    column: $table.lastPdfLetterheadVersion,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -6345,6 +6540,21 @@ class $$MeetingsTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get lastPdfPath => $composableBuilder(
+    column: $table.lastPdfPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get lastPdfGeneratedAt => $composableBuilder(
+    column: $table.lastPdfGeneratedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastPdfLetterheadVersion => $composableBuilder(
+    column: $table.lastPdfLetterheadVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get status => $composableBuilder(
     column: $table.status,
     builder: (column) => ColumnOrderings(column),
@@ -6441,6 +6651,21 @@ class $$MeetingsTableTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get lastPdfPath => $composableBuilder(
+    column: $table.lastPdfPath,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get lastPdfGeneratedAt => $composableBuilder(
+    column: $table.lastPdfGeneratedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lastPdfLetterheadVersion => $composableBuilder(
+    column: $table.lastPdfLetterheadVersion,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get status =>
       $composableBuilder(column: $table.status, builder: (column) => column);
 
@@ -6511,6 +6736,9 @@ class $$MeetingsTableTableTableManager
                 Value<String> transcriptText = const Value.absent(),
                 Value<int> detectedSpeakerCount = const Value.absent(),
                 Value<String> speakerAnalysisJson = const Value.absent(),
+                Value<String> lastPdfPath = const Value.absent(),
+                Value<DateTime?> lastPdfGeneratedAt = const Value.absent(),
+                Value<int> lastPdfLetterheadVersion = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<bool> isConfidential = const Value.absent(),
                 Value<DateTime?> audioDeletedAt = const Value.absent(),
@@ -6533,6 +6761,9 @@ class $$MeetingsTableTableTableManager
                 transcriptText: transcriptText,
                 detectedSpeakerCount: detectedSpeakerCount,
                 speakerAnalysisJson: speakerAnalysisJson,
+                lastPdfPath: lastPdfPath,
+                lastPdfGeneratedAt: lastPdfGeneratedAt,
+                lastPdfLetterheadVersion: lastPdfLetterheadVersion,
                 status: status,
                 isConfidential: isConfidential,
                 audioDeletedAt: audioDeletedAt,
@@ -6557,6 +6788,9 @@ class $$MeetingsTableTableTableManager
                 Value<String> transcriptText = const Value.absent(),
                 Value<int> detectedSpeakerCount = const Value.absent(),
                 Value<String> speakerAnalysisJson = const Value.absent(),
+                Value<String> lastPdfPath = const Value.absent(),
+                Value<DateTime?> lastPdfGeneratedAt = const Value.absent(),
+                Value<int> lastPdfLetterheadVersion = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<bool> isConfidential = const Value.absent(),
                 Value<DateTime?> audioDeletedAt = const Value.absent(),
@@ -6579,6 +6813,9 @@ class $$MeetingsTableTableTableManager
                 transcriptText: transcriptText,
                 detectedSpeakerCount: detectedSpeakerCount,
                 speakerAnalysisJson: speakerAnalysisJson,
+                lastPdfPath: lastPdfPath,
+                lastPdfGeneratedAt: lastPdfGeneratedAt,
+                lastPdfLetterheadVersion: lastPdfLetterheadVersion,
                 status: status,
                 isConfidential: isConfidential,
                 audioDeletedAt: audioDeletedAt,

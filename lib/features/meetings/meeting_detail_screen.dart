@@ -353,16 +353,20 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
     );
   }
 
-  Future<void> _exportPdf(MeetingDetailBundle bundle) async {
-    final profile = ref.read(companyProfileProvider).asData?.value;
+  Future<void> _exportPdf(
+    MeetingDetailBundle bundle, {
+    bool forceRegenerate = true,
+  }) async {
+    final profile = ref.read(companyProfileProvider).asData?.value ??
+        const CompanyProfile();
     final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
     lockNotifier.acquire();
     try {
       await MomExportService.shareFormalPdf(
         bundle,
-        companyName: profile?.companyName ?? '',
-        preparedByName: profile?.managerName ?? '',
-        preparedByDept: profile?.managerDepartment ?? '',
+        db: ref.read(databaseProvider),
+        profile: profile,
+        forceRegenerate: forceRegenerate,
       );
     } catch (e) {
       if (!mounted) return;
@@ -371,6 +375,37 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
       );
     } finally {
       lockNotifier.release();
+    }
+  }
+
+  Future<void> _regeneratePdfOnly(MeetingDetailBundle bundle) async {
+    final profile = ref.read(companyProfileProvider).asData?.value ??
+        const CompanyProfile();
+    try {
+      await MomExportService.generateAndArchivePdf(
+        db: ref.read(databaseProvider),
+        bundle: bundle,
+        profile: profile,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.success,
+          content: const Text(
+            'PDF berhasil di-regenerate dengan kop & logo perusahaan terbaru!',
+          ),
+          action: SnackBarAction(
+            label: 'Bagikan',
+            textColor: Colors.white,
+            onPressed: () => _exportPdf(bundle, forceRegenerate: false),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal regenerate PDF: $e')),
+      );
     }
   }
 
@@ -950,6 +985,10 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
         }
 
         final m = bundle.meeting;
+        final profile = ref.watch(companyProfileProvider).asData?.value ??
+            const CompanyProfile();
+        final isPdfOutdated = m.lastPdfPath.trim().isNotEmpty &&
+            m.lastPdfLetterheadVersion < profile.letterheadVersion;
         final risks = AppDatabase.decodeStringList(m.risksJson);
         final parking = AppDatabase.decodeStringList(m.parkingLotJson);
         final speakerAnalysis =
@@ -976,6 +1015,8 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                   switch (value) {
                     case 'reprocess':
                       await _reprocessWithAi(bundle);
+                    case 'regenerate_pdf':
+                      await _regeneratePdfOnly(bundle);
                     case 'delete_audio':
                       await ref
                           .read(databaseProvider)
@@ -1027,6 +1068,14 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                       dense: true,
                       leading: Icon(Icons.auto_awesome_rounded),
                       title: Text('Proses Ulang dengan AI'),
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'regenerate_pdf',
+                    child: ListTile(
+                      dense: true,
+                      leading: Icon(Icons.autorenew_rounded),
+                      title: Text('Regenerate PDF (Kop Terbaru)'),
                     ),
                   ),
                   if (audios.isNotEmpty)
@@ -1107,6 +1156,54 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                     ),
                   if (_reviewBannerVisible || m.status != 'FINAL')
                     const SizedBox(height: 12),
+
+                  // Outdated PDF Letterhead Banner (auto-appears when master kop PDF changes!)
+                  if (isPdfOutdated) ...[
+                    Card(
+                      color: AppColors.warningAccent(context)
+                          .withValues(alpha: 0.14),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.autorenew_rounded,
+                              color: AppColors.warningAccent(context),
+                            ),
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Data Master Kop PDF Berubah',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  Text(
+                                    'PDF terakhir rapat ini memakai kop/logo lama. Regenerate agar sesuai kop terbaru.',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                backgroundColor: AppColors.warning,
+                                foregroundColor: Colors.white,
+                              ),
+                              onPressed: () => _regeneratePdfOnly(bundle),
+                              child: const Text('Regenerate'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
 
                   // Title & Metadata Card
                   Card(

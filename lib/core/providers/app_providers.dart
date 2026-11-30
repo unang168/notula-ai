@@ -71,23 +71,41 @@ final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
 class CompanyProfile {
   const CompanyProfile({
     this.companyName = '',
+    this.companySubtitle = '',
+    this.companyLogoPath = '',
+    this.letterheadVersion = 1,
     this.managerName = '',
     this.managerDepartment = '',
     this.autoDeleteAudioPolicy = 'never',
   });
 
   final String companyName;
+  final String companySubtitle;
+  final String companyLogoPath;
+  final int letterheadVersion;
   final String managerName;
   final String managerDepartment;
   final String autoDeleteAudioPolicy; // never | after_final | after_7_days
+
+  bool hasLetterheadChangedComparedTo(CompanyProfile other) {
+    return companyName.trim() != other.companyName.trim() ||
+        companySubtitle.trim() != other.companySubtitle.trim() ||
+        companyLogoPath.trim() != other.companyLogoPath.trim() ||
+        managerName.trim() != other.managerName.trim() ||
+        managerDepartment.trim() != other.managerDepartment.trim();
+  }
 }
 
 class CompanyProfileNotifier extends AsyncNotifier<CompanyProfile> {
   @override
   Future<CompanyProfile> build() async {
     final ks = ref.watch(keyStoreProvider);
+    final verRaw = await ks.read(StorageKeys.letterheadVersion);
     return CompanyProfile(
       companyName: await ks.read(StorageKeys.companyName) ?? '',
+      companySubtitle: await ks.read(StorageKeys.companySubtitle) ?? '',
+      companyLogoPath: await ks.read(StorageKeys.companyLogoPath) ?? '',
+      letterheadVersion: int.tryParse(verRaw ?? '') ?? 1,
       managerName: await ks.read(StorageKeys.managerName) ?? '',
       managerDepartment: await ks.read(StorageKeys.managerDepartment) ?? '',
       autoDeleteAudioPolicy:
@@ -95,19 +113,43 @@ class CompanyProfileNotifier extends AsyncNotifier<CompanyProfile> {
     );
   }
 
-  Future<void> save(CompanyProfile profile) async {
-    final ks = ref.read(keyStoreProvider);
-    await ks.write(StorageKeys.companyName, profile.companyName.trim());
-    await ks.write(StorageKeys.managerName, profile.managerName.trim());
-    await ks.write(
-      StorageKeys.managerDepartment,
-      profile.managerDepartment.trim(),
+  /// Saves company & PDF letterhead master data. Automatically increments
+  /// `letterheadVersion` whenever letterhead fields change, returning the new
+  /// saved [CompanyProfile] and whether letterhead master data changed.
+  Future<({CompanyProfile saved, bool letterheadChanged})> save(
+    CompanyProfile profile,
+  ) async {
+    final prev = state.asData?.value ?? const CompanyProfile();
+    final changed = profile.hasLetterheadChangedComparedTo(prev);
+    final nextVersion =
+        changed ? (prev.letterheadVersion + 1) : prev.letterheadVersion;
+
+    final updated = CompanyProfile(
+      companyName: profile.companyName.trim(),
+      companySubtitle: profile.companySubtitle.trim(),
+      companyLogoPath: profile.companyLogoPath.trim(),
+      letterheadVersion: nextVersion,
+      managerName: profile.managerName.trim(),
+      managerDepartment: profile.managerDepartment.trim(),
+      autoDeleteAudioPolicy: profile.autoDeleteAudioPolicy,
     );
+
+    final ks = ref.read(keyStoreProvider);
+    await ks.write(StorageKeys.companyName, updated.companyName);
+    await ks.write(StorageKeys.companySubtitle, updated.companySubtitle);
+    await ks.write(StorageKeys.companyLogoPath, updated.companyLogoPath);
+    await ks.write(
+      StorageKeys.letterheadVersion,
+      updated.letterheadVersion.toString(),
+    );
+    await ks.write(StorageKeys.managerName, updated.managerName);
+    await ks.write(StorageKeys.managerDepartment, updated.managerDepartment);
     await ks.write(
       StorageKeys.autoDeleteAudioPolicy,
-      profile.autoDeleteAudioPolicy,
+      updated.autoDeleteAudioPolicy,
     );
-    state = AsyncData(profile);
+    state = AsyncData(updated);
+    return (saved: updated, letterheadChanged: changed);
   }
 }
 

@@ -121,6 +121,33 @@ class AudioEngineService {
     );
   }
 
+  /// Saves a company logo image for PDF letterhead into private app storage,
+  /// preserving PNG transparency when uploading PNGs.
+  Future<String> saveCompanyLogo(String sourcePath) async {
+    final dir = await _ensureMediaDir();
+    final ext = p.extension(sourcePath).toLowerCase();
+    final isPng = ext == '.png';
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final target = p.join(dir.path, 'company_logo_$stamp${isPng ? '.png' : '.jpg'}');
+
+    try {
+      final compressed = await FlutterImageCompress.compressAndGetFile(
+        sourcePath,
+        target,
+        quality: 90,
+        minWidth: 512,
+        minHeight: 512,
+        format: isPng ? CompressFormat.png : CompressFormat.jpeg,
+      );
+      if (compressed != null) {
+        return compressed.path;
+      }
+    } catch (_) {}
+
+    final copied = await File(sourcePath).copy(target);
+    return copied.path;
+  }
+
   Future<({String path, int sizeBytes, String mimeType})> copyImportedAudio(
     String sourcePath,
   ) async {

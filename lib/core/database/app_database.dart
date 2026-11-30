@@ -142,7 +142,7 @@ class AppDatabase extends _$AppDatabase {
   static const _uuid = Uuid();
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -155,6 +155,14 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(peopleTable, peopleTable.voiceSampleDurationSec);
             await m.addColumn(meetingsTable, meetingsTable.detectedSpeakerCount);
             await m.addColumn(meetingsTable, meetingsTable.speakerAnalysisJson);
+          }
+          if (from < 3) {
+            await m.addColumn(meetingsTable, meetingsTable.lastPdfPath);
+            await m.addColumn(meetingsTable, meetingsTable.lastPdfGeneratedAt);
+            await m.addColumn(
+              meetingsTable,
+              meetingsTable.lastPdfLetterheadVersion,
+            );
           }
         },
         beforeOpen: (details) async {
@@ -451,6 +459,9 @@ class AppDatabase extends _$AppDatabase {
     String? transcriptText,
     int? detectedSpeakerCount,
     String? speakerAnalysisJson,
+    String? lastPdfPath,
+    DateTime? lastPdfGeneratedAt,
+    int? lastPdfLetterheadVersion,
     String? status,
     bool? isConfidential,
     DateTime? audioDeletedAt,
@@ -486,6 +497,15 @@ class AppDatabase extends _$AppDatabase {
             : const Value.absent(),
         speakerAnalysisJson: speakerAnalysisJson != null
             ? Value(speakerAnalysisJson)
+            : const Value.absent(),
+        lastPdfPath: lastPdfPath != null
+            ? Value(lastPdfPath)
+            : const Value.absent(),
+        lastPdfGeneratedAt: lastPdfGeneratedAt != null
+            ? Value(lastPdfGeneratedAt)
+            : const Value.absent(),
+        lastPdfLetterheadVersion: lastPdfLetterheadVersion != null
+            ? Value(lastPdfLetterheadVersion)
             : const Value.absent(),
         status: status != null ? Value(status) : const Value.absent(),
         isConfidential: isConfidential != null

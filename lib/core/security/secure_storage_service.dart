@@ -15,6 +15,9 @@ class StorageKeys {
 
   // Company / Letterhead Settings (for BOD PDF)
   static const String companyName = 'company_name';
+  static const String companySubtitle = 'company_subtitle';
+  static const String companyLogoPath = 'company_logo_path';
+  static const String letterheadVersion = 'letterhead_version';
   static const String managerName = 'manager_name';
   static const String managerDepartment = 'manager_department';
 
