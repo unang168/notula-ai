@@ -11,8 +11,10 @@ import 'package:notula_ai/core/utils/formatters.dart';
 import 'package:notula_ai/features/actions/follow_up_sheet.dart';
 import 'package:notula_ai/features/ai_engine/ai_models.dart';
 import 'package:notula_ai/features/export/mom_export_service.dart';
+import 'package:notula_ai/features/guide/app_guide_screen.dart';
 import 'package:notula_ai/features/meetings/regenerate_mom_sheet.dart';
 import 'package:notula_ai/features/wifi_sync/wifi_sync_screen.dart';
+import 'package:notula_ai/features/wifi_sync/wifi_sync_service.dart';
 
 class MeetingDetailScreen extends ConsumerStatefulWidget {
   const MeetingDetailScreen({
@@ -40,6 +42,12 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
   String? _playingPath;
   int _positionMs = 0;
   int _durationMs = 0;
+  double _playbackSpeed = 1.0;
+  String? _draggingPath;
+  double _dragPositionMs = 0;
+  final Map<String, int> _probedDurationsMs = {};
+
+  static const _speedSteps = [1.0, 1.25, 1.5, 2.0];
 
   @override
   void initState() {
@@ -54,37 +62,120 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
     super.dispose();
   }
 
-  Future<void> _togglePlayAudio(String path, {int seekMs = 0}) async {
+  void _ensureDurationProbed(MeetingMediaTableData audio) {
+    if (audio.durationSec > 0 || _probedDurationsMs.containsKey(audio.localPath)) {
+      return;
+    }
+    _probedDurationsMs[audio.localPath] = 0;
+    ref.read(audioEngineProvider).getAudioDurationMs(audio.localPath).then((ms) {
+      if (!mounted || ms <= 0) return;
+      setState(() {
+        _probedDurationsMs[audio.localPath] = ms;
+      });
+    });
+  }
+
+  int _resolveTrackDurationMs(MeetingMediaTableData audio) {
+    if (_playingPath == audio.localPath && _durationMs > 0) {
+      return _durationMs;
+    }
+    final probed = _probedDurationsMs[audio.localPath] ?? 0;
+    if (probed > 0) return probed;
+    if (audio.durationSec > 0) return audio.durationSec * 1000;
+    return 0;
+  }
+
+  void _startPlaybackPolling() {
     final engine = ref.read(audioEngineProvider);
-    if (_isPlaying && _playingPath == path && seekMs == 0) {
+    _playTimer?.cancel();
+    _playTimer = Timer.periodic(const Duration(milliseconds: 250), (_) async {
+      final st = await engine.getPlaybackStatus();
+      if (!mounted) return;
+      if (_draggingPath != null) return;
+      setState(() {
+        _isPlaying = st.isPlaying;
+        if (st.durationMs > 0) {
+          _durationMs = st.durationMs;
+          if (_playingPath != null) {
+            _probedDurationsMs[_playingPath!] = st.durationMs;
+          }
+        }
+        _positionMs = st.positionMs;
+      });
+      if (!st.isPlaying) {
+        _playTimer?.cancel();
+      }
+    });
+  }
+
+  Future<void> _togglePlayAudio(String path, {int? seekMs}) async {
+    final engine = ref.read(audioEngineProvider);
+    if (_isPlaying && _playingPath == path && seekMs == null) {
       await engine.pausePlayback();
       _playTimer?.cancel();
-      setState(() => _isPlaying = false);
+      if (mounted) setState(() => _isPlaying = false);
       return;
     }
     try {
-      await engine.playAudio(path, seekMs: seekMs);
+      final info = await engine.playAudio(
+        path,
+        seekMs: seekMs,
+        speed: _playbackSpeed,
+      );
+      if (!mounted) return;
       setState(() {
         _isPlaying = true;
         _playingPath = path;
+        if (info.durationMs > 0) {
+          _durationMs = info.durationMs;
+          _probedDurationsMs[path] = info.durationMs;
+        }
+        _positionMs = seekMs ?? info.positionMs;
       });
-      _playTimer?.cancel();
-      _playTimer = Timer.periodic(const Duration(milliseconds: 400), (_) async {
-        final st = await engine.getPlaybackStatus();
-        if (!mounted) return;
-        setState(() {
-          _isPlaying = st.isPlaying;
-          _positionMs = st.positionMs;
-          _durationMs = st.durationMs;
-        });
-        if (!st.isPlaying) _playTimer?.cancel();
-      });
+      _startPlaybackPolling();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Tidak dapat memutar audio: $e')),
       );
     }
+  }
+
+  Future<void> _seekAudioTo(String path, int targetMs) async {
+    final clamped = targetMs < 0 ? 0 : targetMs;
+    if (_playingPath == path) {
+      final res = await ref.read(audioEngineProvider).seekPlayback(clamped);
+      if (!mounted) return;
+      setState(() {
+        _positionMs = res?.positionMs ?? clamped;
+        if ((res?.durationMs ?? 0) > 0) {
+          _durationMs = res!.durationMs;
+          _probedDurationsMs[path] = res.durationMs;
+        }
+      });
+      return;
+    }
+    // Dragging slider on an unplayed track starts playing immediately at that timestamp
+    await _togglePlayAudio(path, seekMs: clamped);
+  }
+
+  Future<void> _skipAudioBy(
+    String path,
+    int deltaMs,
+    int totalDurationMs,
+  ) async {
+    final basePos = _playingPath == path ? _positionMs : 0;
+    final rawTarget = basePos + deltaMs;
+    final maxMs = totalDurationMs > 0 ? totalDurationMs : rawTarget;
+    final target = rawTarget.clamp(0, maxMs < 0 ? 0 : maxMs);
+    await _seekAudioTo(path, target);
+  }
+
+  Future<void> _cyclePlaybackSpeed() async {
+    final idx = _speedSteps.indexOf(_playbackSpeed);
+    final next = _speedSteps[(idx + 1) % _speedSteps.length];
+    setState(() => _playbackSpeed = next);
+    await ref.read(audioEngineProvider).setPlaybackSpeed(next);
   }
 
   String _buildPreviousMomContext(MeetingDetailBundle bundle) {
@@ -1287,6 +1378,9 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
             SpeakerAnalysisResult.tryParseJsonString(m.speakerAnalysisJson);
         final audios =
             bundle.media.where((e) => e.mediaType == 'AUDIO').toList();
+        for (final a in audios) {
+          _ensureDurationProbed(a);
+        }
         final images =
             bundle.media.where((e) => e.mediaType == 'IMAGE').toList();
 
@@ -1297,30 +1391,7 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
             ),
             actions: [
-              IconButton(
-                tooltip: 'Regenerate MOM dengan AI',
-                icon: const Icon(Icons.auto_awesome_rounded),
-                onPressed: () => _reprocessWithAi(bundle),
-              ),
-              IconButton(
-                tooltip: 'Bagikan via Wi-Fi Lokal',
-                icon: const Icon(Icons.wifi_tethering_rounded),
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => WifiSyncScreen(
-                        initialTab: 0,
-                        preselectedMeetingIds: {m.id},
-                      ),
-                    ),
-                  );
-                },
-              ),
-              IconButton(
-                tooltip: 'Edit Header & Ringkasan',
-                icon: const Icon(Icons.edit_outlined),
-                onPressed: () => _editHeaderDialog(bundle),
-              ),
+              const GuideHelpButton(initialTopic: GuideTopic.audioAndRegenerate),
               PopupMenuButton<String>(
                 onSelected: (value) async {
                   switch (value) {
@@ -1333,10 +1404,27 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                             builder: (_) => WifiSyncScreen(
                               initialTab: 0,
                               preselectedMeetingIds: {m.id},
+                              initialTransferMode:
+                                  WifiSyncTransferMode.momAndAudio,
                             ),
                           ),
                         );
                       }
+                    case 'wifi_share_audio':
+                      if (context.mounted) {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => WifiSyncScreen(
+                              initialTab: 0,
+                              preselectedMeetingIds: {m.id},
+                              initialTransferMode:
+                                  WifiSyncTransferMode.audioOnly,
+                            ),
+                          ),
+                        );
+                      }
+                    case 'edit_header':
+                      await _editHeaderDialog(bundle);
                     case 'regenerate_pdf':
                       await _regeneratePdfOnly(bundle);
                     case 'delete_audio':
@@ -1397,7 +1485,24 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                     child: ListTile(
                       dense: true,
                       leading: Icon(Icons.wifi_tethering_rounded),
-                      title: Text('Bagikan via Wi-Fi Lokal'),
+                      title: Text('Sync MOM & Audio via Wi-Fi'),
+                    ),
+                  ),
+                  if (audios.isNotEmpty)
+                    const PopupMenuItem(
+                      value: 'wifi_share_audio',
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(Icons.graphic_eq_rounded),
+                        title: Text('Kirim Rekaman Suara Saja (Wi-Fi)'),
+                      ),
+                    ),
+                  const PopupMenuItem(
+                    value: 'edit_header',
+                    child: ListTile(
+                      dense: true,
+                      leading: Icon(Icons.edit_outlined),
+                      title: Text('Edit Header & Ringkasan'),
                     ),
                   ),
                   const PopupMenuItem(
@@ -1638,74 +1743,376 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                               style: const TextStyle(fontSize: 14, height: 1.45),
                             ),
                           ],
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              _ChipTag(
+                                text: '${bundle.decisions.length} Keputusan',
+                                color: AppColors.infoAccent(context),
+                              ),
+                              if (detailedRevisions.isNotEmpty)
+                                _ChipTag(
+                                  text: '${detailedRevisions.length} Revisi',
+                                  color: AppColors.bodAccent(context),
+                                ),
+                              _ChipTag(
+                                text: '${bundle.actions.length} Action',
+                                color: AppColors.tealAccent(context),
+                              ),
+                              if (audios.isNotEmpty)
+                                _ChipTag(
+                                  text: '${audios.length} Audio',
+                                  color: AppColors.primaryAccent(context),
+                                ),
+                            ],
+                          ),
                         ],
                       ),
                     ),
                   ),
 
-                  // Speaker Voice Analysis & Per-Participant Discussion Card
-                  if (speakerAnalysis != null && speakerAnalysis.hasData) ...[
-                    const SizedBox(height: 14),
-                    _SpeakerAnalysisCard(
-                      analysis: speakerAnalysis,
-                      onIdentifySpeaker: (idx) => _relabelSpeakerDialog(
-                        bundle,
-                        speakerAnalysis,
-                        idx,
+                  // Clear Labelled Quick Action Bar
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _QuickActionPill(
+                          icon: Icons.auto_awesome_rounded,
+                          label: 'Regenerate',
+                          color: AppColors.bodAccent(context),
+                          onTap: () => _reprocessWithAi(bundle),
+                        ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _QuickActionPill(
+                          icon: Icons.wifi_tethering_rounded,
+                          label: 'Sync Wi-Fi',
+                          color: AppColors.infoAccent(context),
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => WifiSyncScreen(
+                                  initialTab: 0,
+                                  preselectedMeetingIds: {m.id},
+                                  initialTransferMode:
+                                      WifiSyncTransferMode.momAndAudio,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _QuickActionPill(
+                          icon: Icons.edit_outlined,
+                          label: 'Edit MOM',
+                          color: AppColors.primaryAccent(context),
+                          onTap: () => _editHeaderDialog(bundle),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: m.status != 'FINAL'
+                            ? _QuickActionPill(
+                                icon: Icons.verified_outlined,
+                                label: 'Finalisasi',
+                                color: AppColors.tealAccent(context),
+                                onTap: () => _finalizeMeeting(bundle),
+                              )
+                            : _QuickActionPill(
+                                icon: Icons.autorenew_rounded,
+                                label: 'Kop PDF',
+                                color: AppColors.tealAccent(context),
+                                onTap: () => _regeneratePdfOnly(bundle),
+                              ),
+                      ),
+                    ],
+                  ),
 
-                  // Audio Player + Bookmarks Jump Bar
+                  // Interactive Seekable Audio Player + Direct Wi-Fi Audio Share + Bookmarks
                   if (audios.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     Card(
                       child: Padding(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.all(14),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            ...audios.map((a) {
-                              final playingThis =
-                                  _isPlaying && _playingPath == a.localPath;
-                              return Row(
-                                children: [
-                                  IconButton.filledTonal(
-                                    icon: Icon(
-                                      playingThis
-                                          ? Icons.pause_rounded
-                                          : Icons.play_arrow_rounded,
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.graphic_eq_rounded,
+                                  color: AppColors.primaryAccent(context),
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Rekaman Suara (${audios.length})',
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
                                     ),
-                                    onPressed: () =>
-                                        _togglePlayAudio(a.localPath),
                                   ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                ),
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.wifi_tethering_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text(
+                                    'Kirim Audio',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                  onPressed: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => WifiSyncScreen(
+                                          initialTab: 0,
+                                          preselectedMeetingIds: {m.id},
+                                          initialTransferMode:
+                                              WifiSyncTransferMode.audioOnly,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            ...audios.asMap().entries.map((entry) {
+                              final idx = entry.key;
+                              final a = entry.value;
+                              final isActiveTrack = _playingPath == a.localPath;
+                              final playingThis = _isPlaying && isActiveTrack;
+                              final isDraggingThis =
+                                  _draggingPath == a.localPath;
+                              final totalMs = _resolveTrackDurationMs(a);
+                              final livePosMs = isDraggingThis
+                                  ? _dragPositionMs.round()
+                                  : (isActiveTrack ? _positionMs : 0);
+                              final maxSlider =
+                                  totalMs > 0 ? totalMs.toDouble() : 1.0;
+                              final sliderVal = totalMs > 0
+                                  ? livePosMs
+                                      .clamp(0, totalMs)
+                                      .toDouble()
+                                  : 0.0;
+
+                              return Container(
+                                margin: EdgeInsets.only(
+                                  bottom: idx < audios.length - 1 ? 10 : 0,
+                                ),
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .surfaceContainerHighest
+                                      .withValues(alpha: 0.38),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
                                       children: [
-                                        Text(
-                                          '${a.caption.trim().isNotEmpty ? a.caption.trim() : 'Rekaman Audio'} (${AppFormatters.fileSize(a.sizeBytes)})',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 13,
+                                        Expanded(
+                                          child: Text(
+                                            a.caption.trim().isNotEmpty
+                                                ? a.caption.trim()
+                                                : (idx == 0
+                                                    ? 'Rekaman Utama Rapat'
+                                                    : 'Rekaman Audio #${idx + 1}'),
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 13.5,
+                                            ),
                                           ),
                                         ),
                                         Text(
-                                          playingThis && _durationMs > 0
-                                              ? '${AppFormatters.duration(_positionMs ~/ 1000)} / ${AppFormatters.duration(_durationMs ~/ 1000)}'
-                                              : 'Durasi ${AppFormatters.duration(a.durationSec)}',
-                                          style: const TextStyle(fontSize: 12),
+                                          AppFormatters.fileSize(a.sizeBytes),
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
                                         ),
                                       ],
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(height: 4),
+                                    SliderTheme(
+                                      data: SliderTheme.of(context).copyWith(
+                                        trackHeight: 4,
+                                        thumbShape: const RoundSliderThumbShape(
+                                          enabledThumbRadius: 7,
+                                        ),
+                                        overlayShape:
+                                            const RoundSliderOverlayShape(
+                                          overlayRadius: 16,
+                                        ),
+                                      ),
+                                      child: Slider(
+                                        value: sliderVal,
+                                        min: 0,
+                                        max: maxSlider,
+                                        activeColor:
+                                            AppColors.primaryAccent(context),
+                                        onChanged: totalMs > 0
+                                            ? (val) {
+                                                setState(() {
+                                                  _draggingPath = a.localPath;
+                                                  _dragPositionMs = val;
+                                                });
+                                              }
+                                            : null,
+                                        onChangeEnd: totalMs > 0
+                                            ? (val) async {
+                                                setState(() {
+                                                  _draggingPath = null;
+                                                });
+                                                await _seekAudioTo(
+                                                  a.localPath,
+                                                  val.round(),
+                                                );
+                                              }
+                                            : null,
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Text(
+                                            AppFormatters.duration(
+                                              livePosMs ~/ 1000,
+                                            ),
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              fontFeatures: [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
+                                          Text(
+                                            totalMs > 0
+                                                ? AppFormatters.duration(
+                                                    totalMs ~/ 1000,
+                                                  )
+                                                : '--:--',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        TextButton.icon(
+                                          style: TextButton.styleFrom(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                          ),
+                                          icon: const Icon(
+                                            Icons.replay_10_rounded,
+                                            size: 19,
+                                          ),
+                                          label: const Text(
+                                            '-15d',
+                                            style: TextStyle(fontSize: 12),
+                                          ),
+                                          onPressed: () => _skipAudioBy(
+                                            a.localPath,
+                                            -15000,
+                                            totalMs,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        FilledButton(
+                                          style: FilledButton.styleFrom(
+                                            shape: const CircleBorder(),
+                                            padding: const EdgeInsets.all(12),
+                                            backgroundColor:
+                                                AppColors.primaryButtonBg(
+                                              context,
+                                            ),
+                                            foregroundColor: Colors.white,
+                                          ),
+                                          onPressed: () =>
+                                              _togglePlayAudio(a.localPath),
+                                          child: Icon(
+                                            playingThis
+                                                ? Icons.pause_rounded
+                                                : Icons.play_arrow_rounded,
+                                            size: 24,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        TextButton.icon(
+                                          style: TextButton.styleFrom(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                          ),
+                                          icon: const Icon(
+                                            Icons.forward_10_rounded,
+                                            size: 19,
+                                          ),
+                                          label: const Text(
+                                            '+15d',
+                                            style: TextStyle(fontSize: 12),
+                                          ),
+                                          onPressed: () => _skipAudioBy(
+                                            a.localPath,
+                                            15000,
+                                            totalMs,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        ActionChip(
+                                          visualDensity: VisualDensity.compact,
+                                          label: Text(
+                                            '${_playbackSpeed}x',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                          onPressed: _cyclePlaybackSpeed,
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
                               );
                             }),
                             if (bundle.bookmarks.isNotEmpty) ...[
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 10),
                               const Text(
                                 'Lompat ke Momen Ditandai:',
                                 style: TextStyle(
@@ -1738,6 +2145,19 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                             ],
                           ],
                         ),
+                      ),
+                    ),
+                  ],
+
+                  // Speaker Voice Analysis & Per-Participant Discussion Card
+                  if (speakerAnalysis != null && speakerAnalysis.hasData) ...[
+                    const SizedBox(height: 14),
+                    _SpeakerAnalysisCard(
+                      analysis: speakerAnalysis,
+                      onIdentifySpeaker: (idx) => _relabelSpeakerDialog(
+                        bundle,
+                        speakerAnalysis,
+                        idx,
                       ),
                     ),
                   ],
@@ -2426,6 +2846,49 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+class _QuickActionPill extends StatelessWidget {
+  const _QuickActionPill({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 19, color: color),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

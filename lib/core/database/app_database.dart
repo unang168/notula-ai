@@ -1480,7 +1480,8 @@ class AppDatabase extends _$AppDatabase {
     required List<String> meetingIds,
     bool includePrivateItems = false,
     bool includePhotos = true,
-    bool includeAudios = false,
+    bool includeAudios = true,
+    bool audioOnly = false,
     String senderName = '',
     String companyName = '',
   }) async {
@@ -1488,6 +1489,10 @@ class AppDatabase extends _$AppDatabase {
     final bundles = <Map<String, dynamic>>[];
     final seriesById = <String, Map<String, dynamic>>{};
     final peopleById = <String, Map<String, dynamic>>{};
+
+    final effectivePhotos = audioOnly ? false : includePhotos;
+    final effectiveAudios = audioOnly ? true : includeAudios;
+    final effectivePrivate = audioOnly ? false : includePrivateItems;
 
     for (final mid in targetIds) {
       final detail = await getMeetingDetail(mid);
@@ -1497,52 +1502,73 @@ class AppDatabase extends _$AppDatabase {
       if (detail.series != null) {
         seriesById[detail.series!.id] = detail.series!.toJson();
       }
-      for (final person in detail.participants) {
-        peopleById[person.id] = _sanitizePersonForSync(person);
-      }
-
-      final revisions =
-          DetailedRevisionItem.parseJsonString(m.detailedRevisionsJson);
-      final filteredRevisions = includePrivateItems
-          ? revisions
-          : revisions.where((r) => !r.isPrivate).toList();
 
       final meetingJson = m.toJson();
-      meetingJson['detailedRevisionsJson'] =
-          DetailedRevisionItem.encodeJsonString(filteredRevisions);
-      if (!includePrivateItems) {
-        meetingJson['internalNotes'] = '';
-      }
       // Clear device-local PDF cache paths so receiver generates their own PDF
       meetingJson['lastPdfPath'] = '';
       meetingJson['lastPdfGeneratedAt'] = null;
       meetingJson['lastPdfLetterheadVersion'] = 0;
 
-      final decisions = (includePrivateItems
-              ? detail.decisions
-              : detail.decisions.where((d) => !d.isPrivate))
-          .map((d) => d.toJson())
-          .toList();
+      List<Map<String, dynamic>> decisions;
+      List<Map<String, dynamic>> actions;
+      List<String> participantIds;
 
-      final actions = (includePrivateItems
-              ? detail.actions
-              : detail.actions.where((a) => !a.action.isPrivate))
-          .map((a) {
-            if (a.pic != null) {
-              peopleById[a.pic!.id] = _sanitizePersonForSync(a.pic!);
-            }
-            final json = a.action.toJson();
-            // Receiver will compute their own isMyTask when matching local self contact
-            json['isMyTask'] = false;
-            return json;
-          })
-          .toList();
+      if (audioOnly) {
+        // Audio-only direct share: keep only meeting metadata + bookmarks + audio recordings
+        meetingJson['executiveSummary'] = '';
+        meetingJson['detailedRevisionsJson'] = '[]';
+        meetingJson['risksJson'] = '[]';
+        meetingJson['parkingLotJson'] = '[]';
+        meetingJson['internalNotes'] = '';
+        meetingJson['transcriptText'] = '';
+        meetingJson['detectedSpeakerCount'] = 0;
+        meetingJson['speakerAnalysisJson'] = '';
+        meetingJson['status'] = 'DRAFT';
+        decisions = const [];
+        actions = const [];
+        participantIds = const [];
+      } else {
+        for (final person in detail.participants) {
+          peopleById[person.id] = _sanitizePersonForSync(person);
+        }
+        final revisions =
+            DetailedRevisionItem.parseJsonString(m.detailedRevisionsJson);
+        final filteredRevisions = effectivePrivate
+            ? revisions
+            : revisions.where((r) => !r.isPrivate).toList();
+        meetingJson['detailedRevisionsJson'] =
+            DetailedRevisionItem.encodeJsonString(filteredRevisions);
+        if (!effectivePrivate) {
+          meetingJson['internalNotes'] = '';
+        }
+
+        decisions = (effectivePrivate
+                ? detail.decisions
+                : detail.decisions.where((d) => !d.isPrivate))
+            .map((d) => d.toJson())
+            .toList();
+
+        actions = (effectivePrivate
+                ? detail.actions
+                : detail.actions.where((a) => !a.action.isPrivate))
+            .map((a) {
+              if (a.pic != null) {
+                peopleById[a.pic!.id] = _sanitizePersonForSync(a.pic!);
+              }
+              final json = a.action.toJson();
+              // Receiver will compute their own isMyTask when matching local self contact
+              json['isMyTask'] = false;
+              return json;
+            })
+            .toList();
+        participantIds = detail.participants.map((p) => p.id).toList();
+      }
 
       final bookmarks = detail.bookmarks.map((b) => b.toJson()).toList();
       final mediaDescriptors = <Map<String, dynamic>>[];
       for (final mm in detail.media) {
-        final allowed = (mm.mediaType == 'IMAGE' && includePhotos) ||
-            (mm.mediaType == 'AUDIO' && includeAudios);
+        final allowed = (mm.mediaType == 'IMAGE' && effectivePhotos) ||
+            (mm.mediaType == 'AUDIO' && effectiveAudios);
         if (!allowed) continue;
         final file = File(mm.localPath);
         if (!await file.exists()) continue;
@@ -1562,7 +1588,7 @@ class AppDatabase extends _$AppDatabase {
 
       bundles.add({
         'meeting': meetingJson,
-        'participant_ids': detail.participants.map((p) => p.id).toList(),
+        'participant_ids': participantIds,
         'decisions': decisions,
         'action_items': actions,
         'bookmarks': bookmarks,
@@ -1572,6 +1598,7 @@ class AppDatabase extends _$AppDatabase {
 
     return {
       'sync_format': 'NOTULA_WIFI_SYNC_V1',
+      'transfer_mode': audioOnly ? 'audio_only' : 'full',
       'schema_version': schemaVersion,
       'exported_at': DateTime.now().toIso8601String(),
       'sender_name': senderName.trim(),
@@ -1600,6 +1627,7 @@ class AppDatabase extends _$AppDatabase {
     if (payload['sync_format'] != 'NOTULA_WIFI_SYNC_V1') {
       throw const FormatException('Format paket sync Wi-Fi NotulaAI tidak dikenali.');
     }
+    final isAudioOnlyTransfer = payload['transfer_mode'] == 'audio_only';
 
     var importedCount = 0;
     var updatedCount = 0;
@@ -1711,58 +1739,72 @@ class AppDatabase extends _$AppDatabase {
             : null;
 
         if (existing != null && !isCopy) {
-          // Update existing meeting cleanly (preserve local internalNotes if incoming is empty)
-          final preservedNotes = incomingMeeting.internalNotes.trim().isEmpty
-              ? existing.internalNotes
-              : incomingMeeting.internalNotes;
-          await (update(meetingsTable)
-                ..where((m) => m.id.equals(targetMeetingId)))
-              .write(
-            MeetingsTableCompanion(
-              momCode: Value(incomingMeeting.momCode),
-              seriesId: Value(mappedSeriesId),
-              title: Value(incomingMeeting.title),
-              heldAt: Value(incomingMeeting.heldAt),
-              location: Value(incomingMeeting.location),
-              captureMode: Value(incomingMeeting.captureMode),
-              templateType: Value(incomingMeeting.templateType),
-              executiveSummary: Value(incomingMeeting.executiveSummary),
-              detailedRevisionsJson:
-                  Value(incomingMeeting.detailedRevisionsJson),
-              risksJson: Value(incomingMeeting.risksJson),
-              parkingLotJson: Value(incomingMeeting.parkingLotJson),
-              internalNotes: Value(preservedNotes),
-              transcriptText: Value(incomingMeeting.transcriptText),
-              detectedSpeakerCount: Value(incomingMeeting.detectedSpeakerCount),
-              speakerAnalysisJson: Value(incomingMeeting.speakerAnalysisJson),
-              status: Value(incomingMeeting.status),
-              isConfidential: Value(incomingMeeting.isConfidential),
-              updatedAt: Value(now),
-            ),
-          );
+          if (isAudioOnlyTransfer) {
+            // Audio-only merge: keep receiver's existing MOM/decisions/actions intact,
+            // only attach incoming audio recordings & bump updatedAt!
+            await (update(meetingsTable)
+                  ..where((m) => m.id.equals(targetMeetingId)))
+                .write(
+              MeetingsTableCompanion(
+                updatedAt: Value(now),
+              ),
+            );
+            updatedCount++;
+          } else {
+            // Update existing meeting cleanly (preserve local internalNotes if incoming is empty)
+            final preservedNotes = incomingMeeting.internalNotes.trim().isEmpty
+                ? existing.internalNotes
+                : incomingMeeting.internalNotes;
+            await (update(meetingsTable)
+                  ..where((m) => m.id.equals(targetMeetingId)))
+                .write(
+              MeetingsTableCompanion(
+                momCode: Value(incomingMeeting.momCode),
+                seriesId: Value(mappedSeriesId),
+                title: Value(incomingMeeting.title),
+                heldAt: Value(incomingMeeting.heldAt),
+                location: Value(incomingMeeting.location),
+                captureMode: Value(incomingMeeting.captureMode),
+                templateType: Value(incomingMeeting.templateType),
+                executiveSummary: Value(incomingMeeting.executiveSummary),
+                detailedRevisionsJson:
+                    Value(incomingMeeting.detailedRevisionsJson),
+                risksJson: Value(incomingMeeting.risksJson),
+                parkingLotJson: Value(incomingMeeting.parkingLotJson),
+                internalNotes: Value(preservedNotes),
+                transcriptText: Value(incomingMeeting.transcriptText),
+                detectedSpeakerCount:
+                    Value(incomingMeeting.detectedSpeakerCount),
+                speakerAnalysisJson: Value(incomingMeeting.speakerAnalysisJson),
+                status: Value(incomingMeeting.status),
+                isConfidential: Value(incomingMeeting.isConfidential),
+                updatedAt: Value(now),
+              ),
+            );
 
-          // Replace synced child rows for updated meeting
-          final oldActions = await (select(actionItemsTable)
-                ..where((a) => a.meetingId.equals(targetMeetingId)))
-              .get();
-          for (final a in oldActions) {
-            await (delete(followUpLogsTable)
-                  ..where((l) => l.actionItemId.equals(a.id)))
+            // Replace synced child rows for updated meeting
+            final oldActions = await (select(actionItemsTable)
+                  ..where((a) => a.meetingId.equals(targetMeetingId)))
+                .get();
+            for (final a in oldActions) {
+              await (delete(followUpLogsTable)
+                    ..where((l) => l.actionItemId.equals(a.id)))
+                  .go();
+            }
+            await (delete(actionItemsTable)
+                  ..where((a) => a.meetingId.equals(targetMeetingId)))
                 .go();
+            await (delete(decisionsTable)
+                  ..where((d) => d.meetingId.equals(targetMeetingId)))
+                .go();
+            await (delete(meetingBookmarksTable)
+                  ..where((b) => b.meetingId.equals(targetMeetingId)))
+                .go();
+            await (delete(meetingParticipantsTable)
+                  ..where((p) => p.meetingId.equals(targetMeetingId)))
+                .go();
+            updatedCount++;
           }
-          await (delete(actionItemsTable)
-                ..where((a) => a.meetingId.equals(targetMeetingId)))
-              .go();
-          await (delete(decisionsTable)
-                ..where((d) => d.meetingId.equals(targetMeetingId)))
-              .go();
-          await (delete(meetingBookmarksTable)
-                ..where((b) => b.meetingId.equals(targetMeetingId)))
-              .go();
-          await (delete(meetingParticipantsTable)
-                ..where((p) => p.meetingId.equals(targetMeetingId)))
-              .go();
-          updatedCount++;
         } else {
           final momCode = isCopy
               ? await generateNextMomCode(incomingMeeting.heldAt)
@@ -1799,82 +1841,84 @@ class AppDatabase extends _$AppDatabase {
 
         importedMeetingIds.add(targetMeetingId);
 
-        // Insert participants
-        final rawPartIds = bundleMap['participant_ids'];
-        if (rawPartIds is List) {
-          final remappedSet = rawPartIds
-              .map((id) => personIdRemap[id.toString()] ?? id.toString())
-              .where((pid) => existingPeople.any((p) => p.id == pid))
-              .toSet();
-          for (final pid in remappedSet) {
-            await into(meetingParticipantsTable).insert(
-              MeetingParticipantsTableCompanion.insert(
-                id: _uuid.v4(),
-                meetingId: targetMeetingId,
-                personId: pid,
-              ),
-            );
+        if (!(isAudioOnlyTransfer && existing != null && !isCopy)) {
+          // Insert participants
+          final rawPartIds = bundleMap['participant_ids'];
+          if (rawPartIds is List) {
+            final remappedSet = rawPartIds
+                .map((id) => personIdRemap[id.toString()] ?? id.toString())
+                .where((pid) => existingPeople.any((p) => p.id == pid))
+                .toSet();
+            for (final pid in remappedSet) {
+              await into(meetingParticipantsTable).insert(
+                MeetingParticipantsTableCompanion.insert(
+                  id: _uuid.v4(),
+                  meetingId: targetMeetingId,
+                  personId: pid,
+                ),
+              );
+            }
+          }
+
+          // Insert decisions
+          final rawDecisions = bundleMap['decisions'];
+          if (rawDecisions is List) {
+            for (final item in rawDecisions.whereType<Map>()) {
+              final d = DecisionsTableData.fromJson(
+                Map<String, dynamic>.from(item),
+              );
+              await into(decisionsTable).insertOnConflictUpdate(
+                DecisionsTableCompanion.insert(
+                  id: isCopy ? _uuid.v4() : d.id,
+                  meetingId: targetMeetingId,
+                  content: d.content,
+                  timestampHint: Value(d.timestampHint),
+                  isPrivate: Value(d.isPrivate),
+                  sortOrder: Value(d.sortOrder),
+                  createdAt: d.createdAt,
+                ),
+              );
+            }
+          }
+
+          // Insert action items
+          final rawActions = bundleMap['action_items'];
+          if (rawActions is List) {
+            for (final item in rawActions.whereType<Map>()) {
+              final a = ActionItemsTableData.fromJson(
+                Map<String, dynamic>.from(item),
+              );
+              final mappedPicId = a.picPersonId != null
+                  ? (personIdRemap[a.picPersonId!] ??
+                      matchPersonByName(a.picFallbackName, existingPeople)?.id)
+                  : matchPersonByName(a.picFallbackName, existingPeople)?.id;
+              final isMine =
+                  localSelf != null && mappedPicId == localSelf.id;
+              await into(actionItemsTable).insertOnConflictUpdate(
+                ActionItemsTableCompanion.insert(
+                  id: isCopy ? _uuid.v4() : a.id,
+                  meetingId: targetMeetingId,
+                  carriedFromActionId: const Value(null),
+                  picPersonId: Value(mappedPicId),
+                  picFallbackName: Value(a.picFallbackName),
+                  department: Value(a.department),
+                  title: a.title,
+                  detail: Value(a.detail),
+                  dueDate: Value(a.dueDate),
+                  priority: Value(a.priority),
+                  status: Value(a.status),
+                  isMyTask: Value(isMine),
+                  isPrivate: Value(a.isPrivate),
+                  completedAt: Value(a.completedAt),
+                  createdAt: a.createdAt,
+                  updatedAt: now,
+                ),
+              );
+            }
           }
         }
 
-        // Insert decisions
-        final rawDecisions = bundleMap['decisions'];
-        if (rawDecisions is List) {
-          for (final item in rawDecisions.whereType<Map>()) {
-            final d = DecisionsTableData.fromJson(
-              Map<String, dynamic>.from(item),
-            );
-            await into(decisionsTable).insertOnConflictUpdate(
-              DecisionsTableCompanion.insert(
-                id: isCopy ? _uuid.v4() : d.id,
-                meetingId: targetMeetingId,
-                content: d.content,
-                timestampHint: Value(d.timestampHint),
-                isPrivate: Value(d.isPrivate),
-                sortOrder: Value(d.sortOrder),
-                createdAt: d.createdAt,
-              ),
-            );
-          }
-        }
-
-        // Insert action items
-        final rawActions = bundleMap['action_items'];
-        if (rawActions is List) {
-          for (final item in rawActions.whereType<Map>()) {
-            final a = ActionItemsTableData.fromJson(
-              Map<String, dynamic>.from(item),
-            );
-            final mappedPicId = a.picPersonId != null
-                ? (personIdRemap[a.picPersonId!] ??
-                    matchPersonByName(a.picFallbackName, existingPeople)?.id)
-                : matchPersonByName(a.picFallbackName, existingPeople)?.id;
-            final isMine =
-                localSelf != null && mappedPicId == localSelf.id;
-            await into(actionItemsTable).insertOnConflictUpdate(
-              ActionItemsTableCompanion.insert(
-                id: isCopy ? _uuid.v4() : a.id,
-                meetingId: targetMeetingId,
-                carriedFromActionId: const Value(null),
-                picPersonId: Value(mappedPicId),
-                picFallbackName: Value(a.picFallbackName),
-                department: Value(a.department),
-                title: a.title,
-                detail: Value(a.detail),
-                dueDate: Value(a.dueDate),
-                priority: Value(a.priority),
-                status: Value(a.status),
-                isMyTask: Value(isMine),
-                isPrivate: Value(a.isPrivate),
-                completedAt: Value(a.completedAt),
-                createdAt: a.createdAt,
-                updatedAt: now,
-              ),
-            );
-          }
-        }
-
-        // Insert bookmarks
+        // Insert bookmarks (also helpful for audio-only navigation!)
         final rawBookmarks = bundleMap['bookmarks'];
         if (rawBookmarks is List) {
           for (final item in rawBookmarks.whereType<Map>()) {

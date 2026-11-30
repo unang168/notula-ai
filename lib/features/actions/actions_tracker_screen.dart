@@ -5,6 +5,7 @@ import 'package:notula_ai/core/providers/app_providers.dart';
 import 'package:notula_ai/core/theme/app_theme.dart';
 import 'package:notula_ai/core/utils/formatters.dart';
 import 'package:notula_ai/features/actions/follow_up_sheet.dart';
+import 'package:notula_ai/features/guide/app_guide_screen.dart';
 import 'package:notula_ai/features/meetings/meeting_detail_screen.dart';
 
 class ActionsTrackerScreen extends ConsumerStatefulWidget {
@@ -35,6 +36,7 @@ class _ActionsTrackerScreenState extends ConsumerState<ActionsTrackerScreen> {
             ),
             onPressed: () => setState(() => _groupByPic = !_groupByPic),
           ),
+          const GuideHelpButton(initialTopic: GuideTopic.actionsAndFollowUp),
         ],
       ),
       body: Column(

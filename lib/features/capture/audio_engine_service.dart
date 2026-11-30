@@ -51,17 +51,20 @@ class PlaybackStatusSnapshot {
     this.path,
     required this.positionMs,
     required this.durationMs,
+    this.speed = 1.0,
   });
 
   final bool isPlaying;
   final String? path;
   final int positionMs;
   final int durationMs;
+  final double speed;
 
   static const idle = PlaybackStatusSnapshot(
     isPlaying: false,
     positionMs: 0,
     durationMs: 0,
+    speed: 1.0,
   );
 }
 
@@ -244,11 +247,20 @@ class AudioEngineService {
     }
   }
 
-  Future<void> playAudio(String path, {int seekMs = 0}) async {
-    await _channel.invokeMethod<dynamic>('playAudio', {
+  Future<({int durationMs, int positionMs})> playAudio(
+    String path, {
+    int? seekMs,
+    double? speed,
+  }) async {
+    final res = await _channel.invokeMapMethod<String, dynamic>('playAudio', {
       'path': path,
-      'seekMs': seekMs,
+      'seekMs': ?seekMs,
+      'speed': ?speed,
     });
+    return (
+      durationMs: (res?['durationMs'] as num?)?.toInt() ?? 0,
+      positionMs: (res?['positionMs'] as num?)?.toInt() ?? 0,
+    );
   }
 
   Future<void> pausePlayback() async {
@@ -257,12 +269,36 @@ class AudioEngineService {
     } catch (_) {}
   }
 
-  Future<void> seekPlayback(int positionMs) async {
+  Future<({int positionMs, int durationMs})?> seekPlayback(int positionMs) async {
     try {
-      await _channel.invokeMethod<bool>('seekPlayback', {
+      final res = await _channel.invokeMapMethod<String, dynamic>('seekPlayback', {
         'positionMs': positionMs,
       });
+      if (res == null) return null;
+      return (
+        positionMs: (res['positionMs'] as num?)?.toInt() ?? positionMs,
+        durationMs: (res['durationMs'] as num?)?.toInt() ?? 0,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> setPlaybackSpeed(double speed) async {
+    try {
+      await _channel.invokeMethod<bool>('setPlaybackSpeed', {'speed': speed});
     } catch (_) {}
+  }
+
+  Future<int> getAudioDurationMs(String path) async {
+    try {
+      return await _channel.invokeMethod<int>('getAudioDurationMs', {
+            'path': path,
+          }) ??
+          0;
+    } catch (_) {
+      return 0;
+    }
   }
 
   Future<void> stopPlayback() async {
@@ -281,6 +317,7 @@ class AudioEngineService {
         path: res['path'] as String?,
         positionMs: (res['positionMs'] as num?)?.toInt() ?? 0,
         durationMs: (res['durationMs'] as num?)?.toInt() ?? 0,
+        speed: (res['speed'] as num?)?.toDouble() ?? 1.0,
       );
     } catch (_) {
       return PlaybackStatusSnapshot.idle;

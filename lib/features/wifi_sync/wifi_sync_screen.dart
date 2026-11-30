@@ -7,6 +7,7 @@ import 'package:notula_ai/core/database/app_database.dart';
 import 'package:notula_ai/core/providers/app_providers.dart';
 import 'package:notula_ai/core/theme/app_theme.dart';
 import 'package:notula_ai/core/utils/formatters.dart';
+import 'package:notula_ai/features/guide/app_guide_screen.dart';
 import 'package:notula_ai/features/meetings/meeting_detail_screen.dart';
 import 'package:notula_ai/features/wifi_sync/wifi_sync_service.dart';
 
@@ -15,10 +16,12 @@ class WifiSyncScreen extends ConsumerStatefulWidget {
     super.key,
     this.initialTab = 0,
     this.preselectedMeetingIds = const {},
+    this.initialTransferMode = WifiSyncTransferMode.momAndAudio,
   });
 
   final int initialTab;
   final Set<String> preselectedMeetingIds;
+  final WifiSyncTransferMode initialTransferMode;
 
   @override
   ConsumerState<WifiSyncScreen> createState() => _WifiSyncScreenState();
@@ -34,8 +37,8 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
 
   // Host (Send) state
   late final Set<String> _selectedSendIds;
+  late WifiSyncTransferMode _transferMode;
   bool _includePhotos = true;
-  bool _includeAudios = false;
   bool _includePrivateItems = false;
   WifiSyncHostServer? _hostServer;
   StreamSubscription<String>? _hostLogSub;
@@ -56,6 +59,7 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
   void initState() {
     super.initState();
     _selectedSendIds = Set<String>.from(widget.preselectedMeetingIds);
+    _transferMode = widget.initialTransferMode;
     _tabController = TabController(
       length: 2,
       vsync: this,
@@ -114,7 +118,7 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
 
   // ===================== HOST (SEND) ACTIONS =====================
 
-  Future<void> _startHosting() async {
+  Future<void> _startHosting(List<MeetingWithSummary> allMeetings) async {
     if (_selectedSendIds.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -124,11 +128,30 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
       return;
     }
 
+    if (_transferMode == WifiSyncTransferMode.audioOnly) {
+      final hasAnyAudio = allMeetings.any(
+        (m) => _selectedSendIds.contains(m.meeting.id) && m.audioCount > 0,
+      );
+      if (!hasAnyAudio) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Rapat yang dipilih tidak memiliki rekaman audio. Pilih rapat yang punya audio atau ganti ke mode MOM + Audio.',
+            ),
+          ),
+        );
+        return;
+      }
+    }
+
     await _refreshLocalWifi();
     if (!mounted) return;
 
     final profile = ref.read(companyProfileProvider).asData?.value ??
         const CompanyProfile();
+    final isAudioOnly = _transferMode == WifiSyncTransferMode.audioOnly;
+    final includeAudios = _transferMode != WifiSyncTransferMode.momOnly;
+
     final server = WifiSyncHostServer(
       db: ref.read(databaseProvider),
       senderName: profile.managerName.isNotEmpty
@@ -136,9 +159,10 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
           : 'Pengguna NotulaAI',
       companyName: profile.companyName,
       sharedMeetingIds: _selectedSendIds.toList(),
-      includePrivateItems: _includePrivateItems,
-      includePhotos: _includePhotos,
-      includeAudios: _includeAudios,
+      transferMode: _transferMode,
+      includePrivateItems: !isAudioOnly && _includePrivateItems,
+      includePhotos: !isAudioOnly && _includePhotos,
+      includeAudios: includeAudios,
     );
 
     try {
@@ -157,7 +181,7 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
         _hostServer = server;
         _hostLogs.insert(
           0,
-          'Berbagi aktif di ${server.primaryIp}:${server.port} (${_selectedSendIds.length} rapat)',
+          'Berbagi aktif [${_transferMode.shortLabel}] di ${server.primaryIp}:${server.port} (${_selectedSendIds.length} rapat)',
         );
       });
     } catch (e) {
@@ -338,9 +362,10 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
     required Set<String> existingLocalIds,
   }) async {
     final chosenIds = manifest.meetings.map((e) => e.id).toSet();
+    final isAudioOnly = manifest.transferMode == WifiSyncTransferMode.audioOnly;
     var conflictMode = WifiSyncConflictMode.updateExisting;
-    var downloadPhotos = manifest.hostAllowsPhotos;
-    var downloadAudios = manifest.hostAllowsAudios;
+    var downloadPhotos = !isAudioOnly && manifest.hostAllowsPhotos;
+    var downloadAudios = isAudioOnly || manifest.hostAllowsAudios;
 
     final confirmed = await showModalBottomSheet<bool>(
       context: context,
@@ -353,7 +378,7 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => DraggableScrollableSheet(
           expand: false,
-          initialChildSize: 0.82,
+          initialChildSize: 0.84,
           maxChildSize: 0.94,
           minChildSize: 0.55,
           builder: (_, scrollCtrl) => Padding(
@@ -361,16 +386,44 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Pilih Rapat dari ${peer.displaySender}',
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        isAudioOnly
+                            ? 'Terima Rekaman Audio dari ${peer.displaySender}'
+                            : 'Pilih Rapat dari ${peer.displaySender}',
+                        style: const TextStyle(
+                          fontSize: 17.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.bodAccent(ctx).withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        manifest.transferMode.shortLabel,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.bodAccent(ctx),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Text(
-                  '${manifest.meetings.length} rapat tersedia • Terenkripsi AES-256-GCM',
+                  isAudioOnly
+                      ? 'Mode Audio Saja: rekaman suara akan disimpan lokal dan siap diputar atau diproses AI.'
+                      : '${manifest.meetings.length} rapat tersedia • Terenkripsi AES-256-GCM',
                   style: TextStyle(
                     fontSize: 12,
                     color: Theme.of(ctx).colorScheme.onSurfaceVariant,
@@ -421,7 +474,9 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Text(
-                                    existsLocally ? 'SUDAH ADA' : 'BARU',
+                                    existsLocally
+                                        ? (isAudioOnly ? 'GABUNG AUDIO' : 'SUDAH ADA')
+                                        : 'BARU',
                                     style: TextStyle(
                                       fontSize: 9.5,
                                       fontWeight: FontWeight.w800,
@@ -439,12 +494,13 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
                                 [
                                   if (m.momCode.isNotEmpty) m.momCode,
                                   AppFormatters.shortDate(m.heldAt),
-                                  '${m.decisionCount} keputusan',
-                                  '${m.actionCount} action',
-                                  if (m.revisionCount > 0)
+                                  if (!isAudioOnly) '${m.decisionCount} keputusan',
+                                  if (!isAudioOnly) '${m.actionCount} action',
+                                  if (!isAudioOnly && m.revisionCount > 0)
                                     '${m.revisionCount} revisi',
                                   if (m.imageCount > 0) '${m.imageCount} foto',
-                                  if (m.audioCount > 0) '${m.audioCount} audio',
+                                  if (m.audioCount > 0)
+                                    '${m.audioCount} audio (${AppFormatters.fileSize(m.audioBytes)})',
                                 ].join(' • '),
                                 style: const TextStyle(fontSize: 11.5),
                               ),
@@ -458,16 +514,20 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
                         decoration: const InputDecoration(
                           labelText: 'Jika Rapat Sudah Ada di HP Ini',
                         ),
-                        items: const [
+                        items: [
                           DropdownMenuItem(
                             value: WifiSyncConflictMode.updateExisting,
-                            child: Text('Sinkronkan & perbarui yang ada'),
+                            child: Text(
+                              isAudioOnly
+                                  ? 'Gabungkan audio ke rapat yang ada (MOM aman)'
+                                  : 'Sinkronkan & perbarui yang ada',
+                            ),
                           ),
-                          DropdownMenuItem(
+                          const DropdownMenuItem(
                             value: WifiSyncConflictMode.skipExisting,
                             child: Text('Lewati rapat yang sudah ada'),
                           ),
-                          DropdownMenuItem(
+                          const DropdownMenuItem(
                             value: WifiSyncConflictMode.keepAsCopy,
                             child: Text('Simpan sebagai salinan baru'),
                           ),
@@ -476,7 +536,7 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
                           if (v != null) setModalState(() => conflictMode = v);
                         },
                       ),
-                      if (manifest.hostAllowsPhotos)
+                      if (!isAudioOnly && manifest.hostAllowsPhotos)
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('Unduh Foto Whiteboard & Lampiran'),
@@ -484,10 +544,14 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
                           onChanged: (v) =>
                               setModalState(() => downloadPhotos = v),
                         ),
-                      if (manifest.hostAllowsAudios)
+                      if (!isAudioOnly && manifest.hostAllowsAudios)
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('Unduh File Rekaman Audio'),
+                          title: const Text('Unduh File Rekaman Suara'),
+                          subtitle: const Text(
+                            'Rekaman suara ikut disalin agar bisa diputar ulang',
+                            style: TextStyle(fontSize: 12),
+                          ),
                           value: downloadAudios,
                           onChanged: (v) =>
                               setModalState(() => downloadAudios = v),
@@ -512,8 +576,16 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
                           backgroundColor: AppColors.primaryButtonBg(ctx),
                           foregroundColor: Colors.white,
                         ),
-                        icon: const Icon(Icons.sync_rounded),
-                        label: Text('Sync ${chosenIds.length} Rapat'),
+                        icon: Icon(
+                          isAudioOnly
+                              ? Icons.graphic_eq_rounded
+                              : Icons.sync_rounded,
+                        ),
+                        label: Text(
+                          isAudioOnly
+                              ? 'Unduh Audio (${chosenIds.length} Rapat)'
+                              : 'Sync ${chosenIds.length} Rapat',
+                        ),
                         onPressed: chosenIds.isEmpty
                             ? null
                             : () => Navigator.pop(ctx, true),
@@ -533,7 +605,9 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
     _setLockSuppression(true);
     setState(() {
       _isPulling = true;
-      _pullStatus = 'Menghubungkan & mendekripsi paket MOM...';
+      _pullStatus = isAudioOnly
+          ? 'Menghubungkan & mengunduh rekaman suara terenkripsi...'
+          : 'Menghubungkan & mendekripsi paket MOM...';
     });
 
     try {
@@ -558,10 +632,11 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
       if (!mounted) return;
       setState(() => _isPulling = false);
 
-      final msg =
-          'Sync selesai! ${summary.importedCount} baru, ${summary.updatedCount} diperbarui'
-          '${summary.skippedCount > 0 ? ', ${summary.skippedCount} dilewati' : ''}'
-          '${summary.mediaSavedCount > 0 ? ' (${summary.mediaSavedCount} media)' : ''}.';
+      final msg = isAudioOnly
+          ? 'Rekaman audio selesai diterima! (${summary.mediaSavedCount} file audio siap diputar)'
+          : 'Sync selesai! ${summary.importedCount} baru, ${summary.updatedCount} diperbarui'
+              '${summary.skippedCount > 0 ? ', ${summary.skippedCount} dilewati' : ''}'
+              '${summary.mediaSavedCount > 0 ? ' (${summary.mediaSavedCount} media)' : ''}.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: AppColors.success,
@@ -623,11 +698,12 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
               }
             },
           ),
+          const GuideHelpButton(initialTopic: GuideTopic.wifiSync),
         ],
         bottom: TabBar(
           controller: _tabController,
           tabs: const [
-            Tab(icon: Icon(Icons.wifi_tethering_rounded), text: 'Kirim Meeting'),
+            Tab(icon: Icon(Icons.wifi_tethering_rounded), text: 'Kirim'),
             Tab(icon: Icon(Icons.download_for_offline_outlined), text: 'Terima / Sync'),
           ],
         ),
@@ -701,7 +777,7 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
                   ? 'Memeriksa jaringan Wi-Fi lokal...'
                   : (hasIp
                       ? 'Wi-Fi / Hotspot aktif • IP Lokal: ${_localIps.first} (offline & terenkripsi)'
-                      : 'Belum terdeteksi jaringan Wi-Fi lokal. Sambungkan kedua HP ke Wi-Fi / Hotspot yang sama.'),
+                      : 'Sambungkan kedua HP ke jaringan Wi-Fi / Hotspot yang sama.'),
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
@@ -738,20 +814,101 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
           );
         }
 
+        final isAudioOnly = _transferMode == WifiSyncTransferMode.audioOnly;
+        final visibleMeetings = isAudioOnly
+            ? meetings.where((m) => m.audioCount > 0).toList()
+            : meetings;
+
         return Column(
           children: [
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                 children: [
+                  // Prominent Transfer Mode Selector (MOM + Audio | Audio Saja | MOM Saja)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Pilih Apa yang Ingin Dibagikan',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            child: SegmentedButton<WifiSyncTransferMode>(
+                              segments: const [
+                                ButtonSegment(
+                                  value: WifiSyncTransferMode.momAndAudio,
+                                  icon: Icon(Icons.layers_rounded, size: 16),
+                                  label: Text(
+                                    'MOM + Audio',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                                ButtonSegment(
+                                  value: WifiSyncTransferMode.audioOnly,
+                                  icon: Icon(Icons.graphic_eq_rounded, size: 16),
+                                  label: Text(
+                                    'Audio Saja',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                                ButtonSegment(
+                                  value: WifiSyncTransferMode.momOnly,
+                                  icon: Icon(Icons.description_outlined, size: 16),
+                                  label: Text(
+                                    'MOM Saja',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                              ],
+                              selected: {_transferMode},
+                              onSelectionChanged: (v) {
+                                setState(() => _transferMode = v.first);
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            switch (_transferMode) {
+                              WifiSyncTransferMode.momAndAudio =>
+                                'Kirim lengkap: hasil MOM, keputusan, rincian revisi, action item, foto, dan rekaman suara asli.',
+                              WifiSyncTransferMode.audioOnly =>
+                                'Kirim langsung file rekaman suara saja (tanpa teks MOM) agar rekan bisa memutar ulang atau memproses AI sendiri.',
+                              WifiSyncTransferMode.momOnly =>
+                                'Kirim cepat & ringan: hanya hasil MOM & foto tanpa file rekaman audio.',
+                            },
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'Pilih Rapat (${_selectedSendIds.length}/${meetings.length})',
+                        isAudioOnly
+                            ? 'Pilih Rekaman Audio (${_selectedSendIds.where((id) => visibleMeetings.any((m) => m.meeting.id == id)).length}/${visibleMeetings.length})'
+                            : 'Pilih Rapat (${_selectedSendIds.length}/${visibleMeetings.length})',
                         style: const TextStyle(
                           fontWeight: FontWeight.w800,
-                          fontSize: 15,
+                          fontSize: 14.5,
                         ),
                       ),
                       Row(
@@ -761,7 +918,9 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
                               setState(() {
                                 _selectedSendIds
                                   ..clear()
-                                  ..addAll(meetings.map((e) => e.meeting.id));
+                                  ..addAll(
+                                    visibleMeetings.map((e) => e.meeting.id),
+                                  );
                               });
                             },
                             child: const Text('Pilih Semua'),
@@ -776,89 +935,142 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
                       ),
                     ],
                   ),
-                  ...meetings.map((item) {
-                    final m = item.meeting;
-                    final checked = _selectedSendIds.contains(m.id);
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: CheckboxListTile(
-                        value: checked,
-                        onChanged: (v) {
-                          setState(() {
-                            if (v == true) {
-                              _selectedSendIds.add(m.id);
-                            } else {
-                              _selectedSendIds.remove(m.id);
-                            }
-                          });
-                        },
-                        title: Text(
-                          m.title,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 14,
+                  if (visibleMeetings.isEmpty)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(18),
+                        child: Text(
+                          'Belum ada rapat yang memiliki file rekaman audio di perangkat ini.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
                           ),
                         ),
-                        subtitle: Text(
-                          [
-                            if (m.momCode.isNotEmpty) m.momCode,
-                            AppFormatters.shortDate(m.heldAt),
-                            '${item.decisionCount} keputusan',
-                            '${item.totalActionCount} action',
-                            if (item.imageCount > 0) '${item.imageCount} foto',
-                            if (item.audioCount > 0) '${item.audioCount} audio',
-                          ].join(' • '),
-                          style: const TextStyle(fontSize: 11.5),
-                        ),
                       ),
-                    );
-                  }),
-                  const SizedBox(height: 8),
-                  Card(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-                          child: Text(
-                            'Opsi Pengiriman & Privasi',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
+                    )
+                  else
+                    ...visibleMeetings.map((item) {
+                      final m = item.meeting;
+                      final checked = _selectedSendIds.contains(m.id);
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: CheckboxListTile(
+                          value: checked,
+                          onChanged: (v) {
+                            setState(() {
+                              if (v == true) {
+                                _selectedSendIds.add(m.id);
+                              } else {
+                                _selectedSendIds.remove(m.id);
+                              }
+                            });
+                          },
+                          title: Text(
+                            m.title,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
                               fontSize: 14,
                             ),
                           ),
-                        ),
-                        SwitchListTile(
-                          title: const Text('Sertakan Foto Whiteboard'),
-                          subtitle: const Text(
-                            'Ikut kirim foto papan tulis / dokumen terlampir',
-                            style: TextStyle(fontSize: 12),
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  '${AppFormatters.shortDate(m.heldAt)} • ${item.decisionCount} keputusan • ${item.totalActionCount} action',
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                                if (item.audioCount > 0)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.bodAccent(context)
+                                          .withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      '🎙 ${item.audioCount} audio',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.bodAccent(context),
+                                      ),
+                                    ),
+                                  ),
+                                if (item.imageCount > 0 && !isAudioOnly)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.tealAccent(context)
+                                          .withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      '🖼 ${item.imageCount} foto',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.tealAccent(context),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
-                          value: _includePhotos,
-                          onChanged: (v) => setState(() => _includePhotos = v),
                         ),
-                        SwitchListTile(
-                          title: const Text('Sertakan Rekaman Audio'),
-                          subtitle: const Text(
-                            'Ukuran file lebih besar — aktifkan bila rekan butuh audio asli',
-                            style: TextStyle(fontSize: 12),
+                      );
+                    }),
+
+                  if (!isAudioOnly) ...[
+                    const SizedBox(height: 8),
+                    Card(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                            child: Text(
+                              'Opsi Lampiran & Privasi',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14,
+                              ),
+                            ),
                           ),
-                          value: _includeAudios,
-                          onChanged: (v) => setState(() => _includeAudios = v),
-                        ),
-                        SwitchListTile(
-                          title: const Text('Sertakan Catatan & Item Privat'),
-                          subtitle: const Text(
-                            'Nonaktif secara default agar catatan pribadi Manager tetap aman',
-                            style: TextStyle(fontSize: 12),
+                          SwitchListTile(
+                            title: const Text('Sertakan Foto Whiteboard'),
+                            subtitle: const Text(
+                              'Ikut kirim foto papan tulis / dokumen terlampir',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            value: _includePhotos,
+                            onChanged: (v) => setState(() => _includePhotos = v),
                           ),
-                          value: _includePrivateItems,
-                          onChanged: (v) =>
-                              setState(() => _includePrivateItems = v),
-                        ),
-                      ],
+                          SwitchListTile(
+                            title: const Text('Sertakan Catatan & Item Privat'),
+                            subtitle: const Text(
+                              'Nonaktif secara default agar catatan pribadi Manager tetap aman',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            value: _includePrivateItems,
+                            onChanged: (v) =>
+                                setState(() => _includePrivateItems = v),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -882,14 +1094,20 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
-                    icon: const Icon(Icons.wifi_tethering_rounded),
+                    icon: Icon(
+                      isAudioOnly
+                          ? Icons.graphic_eq_rounded
+                          : Icons.wifi_tethering_rounded,
+                    ),
                     label: Text(
                       _selectedSendIds.isEmpty
                           ? 'Pilih Rapat Terlebih Dahulu'
-                          : 'Aktifkan Berbagi via Wi-Fi (${_selectedSendIds.length} Rapat)',
+                          : 'Aktifkan Berbagi ${_transferMode.shortLabel} (${_selectedSendIds.length})',
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
-                    onPressed: _selectedSendIds.isEmpty ? null : _startHosting,
+                    onPressed: _selectedSendIds.isEmpty
+                        ? null
+                        : () => _startHosting(meetings),
                   ),
                 ),
               ),
@@ -919,11 +1137,13 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
                       color: AppColors.successAccent(context),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      'Berbagi Aktif (${host.sharedMeetingIds.length} Rapat)',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15.5,
+                    Flexible(
+                      child: Text(
+                        'Aktif: ${host.transferMode.shortLabel} (${host.sharedMeetingIds.length} Rapat)',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15.5,
+                        ),
                       ),
                     ),
                   ],
@@ -1118,7 +1338,7 @@ class _WifiSyncScreenState extends ConsumerState<WifiSyncScreen>
                         ),
                       ),
                       Text(
-                        'Pastikan pengirim sudah menekan "Aktifkan Berbagi via Wi-Fi".',
+                        'Pastikan pengirim sudah menekan "Aktifkan Berbagi".',
                         style: TextStyle(
                           fontSize: 12,
                           color: cs.onSurfaceVariant,

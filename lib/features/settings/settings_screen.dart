@@ -9,6 +9,7 @@ import 'package:notula_ai/core/security/backup_crypto_service.dart';
 import 'package:notula_ai/core/security/secure_storage_service.dart';
 import 'package:notula_ai/core/theme/app_theme.dart';
 import 'package:notula_ai/features/directory/directory_screen.dart';
+import 'package:notula_ai/features/guide/app_guide_screen.dart';
 import 'package:notula_ai/features/settings/ai_settings_screen.dart';
 import 'package:notula_ai/features/settings/company_letterhead_screen.dart';
 import 'package:notula_ai/features/wifi_sync/wifi_sync_screen.dart';
@@ -260,7 +261,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final themeMode = ref.watch(themeModeProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Setelan & Direktori')),
+      appBar: AppBar(
+        title: const Text('Setelan & Direktori'),
+        actions: const [
+          GuideHelpButton(initialTopic: GuideTopic.setupAndPrivacy),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
         children: [
@@ -353,13 +359,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   subtitle: const Text(
-                    'Kirim/terima MOM terpilih antar pengguna NotulaAI di Wi-Fi sama (terenkripsi PIN)',
+                    'Kirim/terima MOM & rekaman audio antar pengguna NotulaAI di Wi-Fi sama',
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () {
                     Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => const WifiSyncScreen(),
+                      ),
+                    );
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: Icon(
+                    Icons.help_outline_rounded,
+                    color: AppColors.primaryAccent(context),
+                  ),
+                  title: const Text(
+                    'Panduan Penggunaan NotulaAI',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    'Alur cepat, pemutar audio, Regenerate AI & Sync Wi-Fi',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const AppGuideScreen(),
                       ),
                     );
                   },

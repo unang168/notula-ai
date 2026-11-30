@@ -4,9 +4,11 @@ import 'package:notula_ai/core/providers/app_providers.dart';
 import 'package:notula_ai/core/theme/app_theme.dart';
 import 'package:notula_ai/core/utils/formatters.dart';
 import 'package:notula_ai/features/actions/follow_up_sheet.dart';
+import 'package:notula_ai/features/guide/app_guide_screen.dart';
 import 'package:notula_ai/features/meetings/ai_memory_qa_screen.dart';
 import 'package:notula_ai/features/meetings/meeting_detail_screen.dart';
 import 'package:notula_ai/features/meetings/pre_meeting_brief_sheet.dart';
+import 'package:notula_ai/features/wifi_sync/wifi_sync_screen.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -42,18 +44,8 @@ class DashboardScreen extends ConsumerWidget {
             ),
           ],
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Tanya AI Riwayat Rapat',
-            icon: const Icon(Icons.auto_awesome_rounded),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const AiMemoryQaScreen(),
-                ),
-              );
-            },
-          ),
+        actions: const [
+          GuideHelpButton(initialTopic: GuideTopic.overview),
         ],
       ),
       body: RefreshIndicator(
@@ -170,6 +162,61 @@ class DashboardScreen extends ConsumerWidget {
                   ),
                 ],
               ),
+            ),
+
+            const SizedBox(height: 14),
+
+            // Functional 1-Tap Quick Shortcuts Strip
+            Row(
+              children: [
+                Expanded(
+                  child: _QuickShortcutCard(
+                    icon: Icons.wifi_tethering_rounded,
+                    label: 'Sync Wi-Fi',
+                    subtitle: 'MOM & Audio',
+                    color: AppColors.infoAccent(context),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const WifiSyncScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _QuickShortcutCard(
+                    icon: Icons.auto_awesome_rounded,
+                    label: 'Tanya AI',
+                    subtitle: 'Memori MOM',
+                    color: AppColors.bodAccent(context),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const AiMemoryQaScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _QuickShortcutCard(
+                    icon: Icons.help_outline_rounded,
+                    label: 'Panduan',
+                    subtitle: 'Cara Pakai',
+                    color: AppColors.tealAccent(context),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const AppGuideScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
 
             const SizedBox(height: 18),
@@ -588,6 +635,66 @@ class _MetricCard extends StatelessWidget {
                 style: const TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickShortcutCard extends StatelessWidget {
+  const _QuickShortcutCard({
+    required this.icon,
+    required this.label,
+    required this.subtitle,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final String subtitle;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+          child: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: color, size: 20),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 12.5,
+                ),
+              ),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
             ],

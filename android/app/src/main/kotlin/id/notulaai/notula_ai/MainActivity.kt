@@ -3,6 +3,7 @@ package id.notulaai.notula_ai
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.os.Build
 import androidx.core.app.ActivityCompat
@@ -18,6 +19,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var mediaPlayer: MediaPlayer? = null
     private var playingPath: String? = null
+    private var currentPlaybackSpeed: Float = 1.0f
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -122,31 +124,41 @@ class MainActivity : FlutterFragmentActivity() {
 
                     "playAudio" -> {
                         val path = call.argument<String>("path")
-                        val seekMs = call.argument<Int>("seekMs") ?: 0
+                        val seekMs = call.argument<Int>("seekMs")
+                        val speed = call.argument<Double>("speed")
                         if (path.isNullOrEmpty()) {
                             result.error("INVALID_PATH", "Path file audio kosong.", null)
                             return@setMethodCallHandler
                         }
                         try {
-                            if (playingPath != path || mediaPlayer == null) {
+                            val isNewTrack = playingPath != path || mediaPlayer == null
+                            if (isNewTrack) {
                                 stopPlaybackInternal()
                                 val mp = MediaPlayer()
                                 mp.setDataSource(path)
                                 mp.prepare()
-                                mp.setOnCompletionListener {
-                                    // Keep instance for easy replay
-                                }
                                 mediaPlayer = mp
                                 playingPath = path
                             }
-                            if (seekMs > 0) {
-                                mediaPlayer?.seekTo(seekMs)
+                            val mp = mediaPlayer!!
+                            val duration = mp.duration.coerceAtLeast(0)
+                            if (seekMs != null) {
+                                seekMediaPlayer(mp, seekMs.coerceIn(0, duration))
+                            } else if (!isNewTrack && duration > 0 && mp.currentPosition >= duration - 250) {
+                                seekMediaPlayer(mp, 0)
                             }
-                            mediaPlayer?.start()
+                            if (speed != null) {
+                                currentPlaybackSpeed = speed.toFloat().coerceIn(0.5f, 2.5f)
+                            }
+                            applyPlaybackSpeed(mp, currentPlaybackSpeed)
+                            if (!mp.isPlaying) {
+                                mp.start()
+                            }
                             result.success(
                                 mapOf(
-                                    "durationMs" to (mediaPlayer?.duration ?: 0),
-                                    "positionMs" to (mediaPlayer?.currentPosition ?: 0),
+                                    "durationMs" to duration,
+                                    "positionMs" to mp.currentPosition.coerceAtLeast(0),
+                                    "speed" to currentPlaybackSpeed.toDouble(),
                                 ),
                             )
                         } catch (e: Throwable) {
@@ -169,10 +181,61 @@ class MainActivity : FlutterFragmentActivity() {
                     "seekPlayback" -> {
                         val positionMs = call.argument<Int>("positionMs") ?: 0
                         try {
-                            mediaPlayer?.seekTo(positionMs)
+                            val mp = mediaPlayer
+                            if (mp != null) {
+                                val duration = mp.duration.coerceAtLeast(0)
+                                val clamped = positionMs.coerceIn(0, duration)
+                                seekMediaPlayer(mp, clamped)
+                                result.success(
+                                    mapOf(
+                                        "positionMs" to clamped,
+                                        "durationMs" to duration,
+                                    ),
+                                )
+                            } else {
+                                result.success(null)
+                            }
+                        } catch (_: Throwable) {
+                            result.success(null)
+                        }
+                    }
+
+                    "setPlaybackSpeed" -> {
+                        val speed = (call.argument<Double>("speed") ?: 1.0)
+                            .toFloat()
+                            .coerceIn(0.5f, 2.5f)
+                        currentPlaybackSpeed = speed
+                        try {
+                            val mp = mediaPlayer
+                            if (mp != null) {
+                                applyPlaybackSpeed(mp, speed)
+                            }
                             result.success(true)
                         } catch (_: Throwable) {
                             result.success(false)
+                        }
+                    }
+
+                    "getAudioDurationMs" -> {
+                        val path = call.argument<String>("path")
+                        if (path.isNullOrEmpty()) {
+                            result.success(0)
+                            return@setMethodCallHandler
+                        }
+                        val retriever = MediaMetadataRetriever()
+                        try {
+                            retriever.setDataSource(path)
+                            val durStr = retriever.extractMetadata(
+                                MediaMetadataRetriever.METADATA_KEY_DURATION,
+                            )
+                            result.success(durStr?.toIntOrNull() ?: 0)
+                        } catch (_: Throwable) {
+                            result.success(0)
+                        } finally {
+                            try {
+                                retriever.release()
+                            } catch (_: Throwable) {
+                            }
                         }
                     }
 
@@ -189,6 +252,7 @@ class MainActivity : FlutterFragmentActivity() {
                                 "path" to playingPath,
                                 "positionMs" to (mp?.currentPosition ?: 0),
                                 "durationMs" to (mp?.duration ?: 0),
+                                "speed" to currentPlaybackSpeed.toDouble(),
                             ),
                         )
                     }
@@ -196,6 +260,29 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun seekMediaPlayer(mp: MediaPlayer, positionMs: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            mp.seekTo(positionMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+        } else {
+            mp.seekTo(positionMs)
+        }
+    }
+
+    private fun applyPlaybackSpeed(mp: MediaPlayer, speed: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val wasPlaying = mp.isPlaying
+                val params = mp.playbackParams
+                params.speed = speed
+                mp.playbackParams = params
+                if (!wasPlaying && mp.isPlaying) {
+                    mp.pause()
+                }
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun stopPlaybackInternal() {

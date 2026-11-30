@@ -4,6 +4,7 @@ import 'package:notula_ai/core/database/app_database.dart';
 import 'package:notula_ai/core/providers/app_providers.dart';
 import 'package:notula_ai/core/theme/app_theme.dart';
 import 'package:notula_ai/core/utils/formatters.dart';
+import 'package:notula_ai/features/guide/app_guide_screen.dart';
 import 'package:notula_ai/features/meetings/ai_memory_qa_screen.dart';
 import 'package:notula_ai/features/meetings/meeting_detail_screen.dart';
 import 'package:notula_ai/features/meetings/pre_meeting_brief_sheet.dart';
@@ -110,7 +111,7 @@ class _MeetingsListScreenState extends ConsumerState<MeetingsListScreen> {
         title: const Text('Arsip Rapat & MOM'),
         actions: [
           IconButton(
-            tooltip: 'Sync Rapat via Wi-Fi Lokal',
+            tooltip: 'Sync Rapat & Audio via Wi-Fi Lokal',
             icon: const Icon(Icons.wifi_tethering_rounded),
             onPressed: () {
               Navigator.of(context).push(
@@ -119,11 +120,6 @@ class _MeetingsListScreenState extends ConsumerState<MeetingsListScreen> {
                 ),
               );
             },
-          ),
-          IconButton(
-            tooltip: 'Tambah Seri Rapat',
-            icon: const Icon(Icons.create_new_folder_outlined),
-            onPressed: _showAddSeriesDialog,
           ),
           IconButton(
             tooltip: 'Tanya AI Riwayat Rapat',
@@ -136,6 +132,7 @@ class _MeetingsListScreenState extends ConsumerState<MeetingsListScreen> {
               );
             },
           ),
+          const GuideHelpButton(initialTopic: GuideTopic.captureAndMom),
         ],
       ),
       body: Column(
@@ -191,6 +188,11 @@ class _MeetingsListScreenState extends ConsumerState<MeetingsListScreen> {
                               setState(() => _selectedFilter = 'series:${s.id}'),
                         ),
                       ),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.add_rounded, size: 16),
+                      label: const Text('Seri Baru'),
+                      onPressed: _showAddSeriesDialog,
                     ),
                   ],
                 );

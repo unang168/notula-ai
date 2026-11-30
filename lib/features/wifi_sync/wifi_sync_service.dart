@@ -6,10 +6,37 @@ import 'dart:typed_data';
 
 import 'package:notula_ai/core/database/app_database.dart';
 import 'package:notula_ai/core/security/backup_crypto_service.dart';
+import 'package:notula_ai/core/utils/formatters.dart';
 import 'package:notula_ai/features/ai_engine/ai_models.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
+
+enum WifiSyncTransferMode {
+  momAndAudio,
+  audioOnly,
+  momOnly;
+
+  String get wireValue => switch (this) {
+        WifiSyncTransferMode.momAndAudio => 'mom_and_audio',
+        WifiSyncTransferMode.audioOnly => 'audio_only',
+        WifiSyncTransferMode.momOnly => 'mom_only',
+      };
+
+  static WifiSyncTransferMode fromWire(dynamic raw) {
+    return switch (raw?.toString()) {
+      'audio_only' => WifiSyncTransferMode.audioOnly,
+      'mom_only' => WifiSyncTransferMode.momOnly,
+      _ => WifiSyncTransferMode.momAndAudio,
+    };
+  }
+
+  String get shortLabel => switch (this) {
+        WifiSyncTransferMode.momAndAudio => 'MOM + Audio',
+        WifiSyncTransferMode.audioOnly => 'Audio Saja',
+        WifiSyncTransferMode.momOnly => 'MOM Saja',
+      };
+}
 
 class WifiSyncException implements Exception {
   const WifiSyncException(this.message, {this.statusCode});
@@ -60,6 +87,8 @@ class WifiSyncManifestItem {
     required this.imageCount,
     required this.audioCount,
     required this.totalMediaBytes,
+    this.audioBytes = 0,
+    this.photoBytes = 0,
     required this.isConfidential,
   });
 
@@ -74,6 +103,8 @@ class WifiSyncManifestItem {
   final int imageCount;
   final int audioCount;
   final int totalMediaBytes;
+  final int audioBytes;
+  final int photoBytes;
   final bool isConfidential;
 
   Map<String, dynamic> toJson() => {
@@ -88,6 +119,8 @@ class WifiSyncManifestItem {
         'imageCount': imageCount,
         'audioCount': audioCount,
         'totalMediaBytes': totalMediaBytes,
+        'audioBytes': audioBytes,
+        'photoBytes': photoBytes,
         'isConfidential': isConfidential,
       };
 
@@ -105,6 +138,8 @@ class WifiSyncManifestItem {
       imageCount: (json['imageCount'] as num?)?.toInt() ?? 0,
       audioCount: (json['audioCount'] as num?)?.toInt() ?? 0,
       totalMediaBytes: (json['totalMediaBytes'] as num?)?.toInt() ?? 0,
+      audioBytes: (json['audioBytes'] as num?)?.toInt() ?? 0,
+      photoBytes: (json['photoBytes'] as num?)?.toInt() ?? 0,
       isConfidential: json['isConfidential'] == true,
     );
   }
@@ -116,7 +151,7 @@ class WifiNetworkHelper {
   static const int discoveryPort = 45831;
   static const int defaultHttpPort = 45832;
   static const String discoveryMagic = 'NOTULA_WIFI_SYNC_V1';
-  static const String appSyncVersion = '1.3.0';
+  static const String appSyncVersion = '1.4.0';
 
   /// Returns candidate LAN IPv4 addresses sorted with Wi-Fi/Hotspot interfaces first.
   static Future<List<String>> detectLocalIpv4Addresses() async {
@@ -221,12 +256,17 @@ class WifiSyncHostServer {
     this.senderName = '',
     this.companyName = '',
     List<String> sharedMeetingIds = const [],
+    this.transferMode = WifiSyncTransferMode.momAndAudio,
     this.includePrivateItems = false,
-    this.includePhotos = true,
-    this.includeAudios = false,
+    bool? includePhotos,
+    bool? includeAudios,
     String? pin,
     this.enableUdpDiscovery = true,
   })  : _sharedMeetingIds = sharedMeetingIds.toSet(),
+        includePhotos =
+            includePhotos ?? (transferMode != WifiSyncTransferMode.audioOnly),
+        includeAudios =
+            includeAudios ?? (transferMode != WifiSyncTransferMode.momOnly),
         _pin = pin ?? WifiNetworkHelper.generateSixDigitPin(),
         sessionId = const Uuid().v4();
 
@@ -237,6 +277,7 @@ class WifiSyncHostServer {
   final bool enableUdpDiscovery;
 
   Set<String> _sharedMeetingIds;
+  WifiSyncTransferMode transferMode;
   bool includePrivateItems;
   bool includePhotos;
   bool includeAudios;
@@ -476,16 +517,20 @@ class WifiSyncHostServer {
 
       if (path == '/api/v1/manifest') {
         final items = await _buildManifestItems();
+        final isAudioOnly = transferMode == WifiSyncTransferMode.audioOnly;
         final encrypted = await BackupCryptoService.encryptPayload(
           payload: {
             'meetings': items.map((e) => e.toJson()).toList(),
-            'includePhotos': includePhotos,
-            'includeAudios': includeAudios,
-            'includePrivateItems': includePrivateItems,
+            'transferMode': transferMode.wireValue,
+            'includePhotos': !isAudioOnly && includePhotos,
+            'includeAudios': isAudioOnly || includeAudios,
+            'includePrivateItems': !isAudioOnly && includePrivateItems,
           },
           password: _pin,
         );
-        _emitLog('$receiverName terhubung dan membuka daftar ${items.length} rapat.');
+        _emitLog(
+          '$receiverName terhubung dan membuka daftar ${items.length} rapat (${transferMode.shortLabel}).',
+        );
         req.response.statusCode = HttpStatus.ok;
         req.response.headers.contentType = ContentType.binary;
         req.response.add(encrypted);
@@ -504,14 +549,18 @@ class WifiSyncHostServer {
           });
           return;
         }
-        final reqPhotos = includePhotos && (body['includePhotos'] != false);
-        final reqAudios = includeAudios && (body['includeAudios'] == true);
+        final isAudioOnly = transferMode == WifiSyncTransferMode.audioOnly;
+        final reqPhotos =
+            !isAudioOnly && includePhotos && (body['includePhotos'] != false);
+        final reqAudios =
+            isAudioOnly || (includeAudios && (body['includeAudios'] != false));
 
         final payload = await db.exportMeetingsForSync(
           meetingIds: requestedIds,
-          includePrivateItems: includePrivateItems,
+          includePrivateItems: !isAudioOnly && includePrivateItems,
           includePhotos: reqPhotos,
           includeAudios: reqAudios,
+          audioOnly: isAudioOnly,
           senderName: senderName,
           companyName: companyName,
         );
@@ -520,7 +569,7 @@ class WifiSyncHostServer {
           password: _pin,
         );
         _emitLog(
-          '$receiverName menyinkronkan ${requestedIds.length} rapat terenkripsi.',
+          '$receiverName menyinkronkan ${requestedIds.length} rapat (${transferMode.shortLabel}).',
         );
         req.response.statusCode = HttpStatus.ok;
         req.response.headers.contentType = ContentType.binary;
@@ -599,17 +648,21 @@ class WifiSyncHostServer {
 
       var imgCount = 0;
       var audCount = 0;
-      var totalMediaBytes = 0;
+      var photoBytes = 0;
+      var audioBytes = 0;
+      final isAudioOnly = transferMode == WifiSyncTransferMode.audioOnly;
       for (final mm in detail.media) {
-        if (mm.mediaType == 'IMAGE' && includePhotos) {
-          if (await File(mm.localPath).exists()) {
+        if (mm.mediaType == 'IMAGE' && !isAudioOnly && includePhotos) {
+          final f = File(mm.localPath);
+          if (await f.exists()) {
             imgCount++;
-            totalMediaBytes += mm.sizeBytes;
+            photoBytes += await f.length();
           }
-        } else if (mm.mediaType == 'AUDIO' && includeAudios) {
-          if (await File(mm.localPath).exists()) {
+        } else if (mm.mediaType == 'AUDIO' && (isAudioOnly || includeAudios)) {
+          final f = File(mm.localPath);
+          if (await f.exists()) {
             audCount++;
-            totalMediaBytes += mm.sizeBytes;
+            audioBytes += await f.length();
           }
         }
       }
@@ -621,12 +674,14 @@ class WifiSyncHostServer {
           title: m.title,
           heldAt: m.heldAt,
           templateType: m.templateType,
-          decisionCount: decisions.length,
-          actionCount: actions.length,
-          revisionCount: visibleRevisions.length,
+          decisionCount: isAudioOnly ? 0 : decisions.length,
+          actionCount: isAudioOnly ? 0 : actions.length,
+          revisionCount: isAudioOnly ? 0 : visibleRevisions.length,
           imageCount: imgCount,
           audioCount: audCount,
-          totalMediaBytes: totalMediaBytes,
+          totalMediaBytes: photoBytes + audioBytes,
+          audioBytes: audioBytes,
+          photoBytes: photoBytes,
           isConfidential: m.isConfidential,
         ),
       );
@@ -636,13 +691,15 @@ class WifiSyncHostServer {
   }
 
   Future<File?> _resolveAllowedMediaFile(String mediaId) async {
+    final isAudioOnly = transferMode == WifiSyncTransferMode.audioOnly;
     for (final mid in _sharedMeetingIds) {
       final detail = await db.getMeetingDetail(mid);
       if (detail == null) continue;
       for (final mm in detail.media) {
         if (mm.id != mediaId) continue;
-        final allowed = (mm.mediaType == 'IMAGE' && includePhotos) ||
-            (mm.mediaType == 'AUDIO' && includeAudios);
+        final allowed =
+            (mm.mediaType == 'IMAGE' && !isAudioOnly && includePhotos) ||
+                (mm.mediaType == 'AUDIO' && (isAudioOnly || includeAudios));
         if (!allowed) return null;
         final f = File(mm.localPath);
         if (await f.exists()) return f;
@@ -810,12 +867,14 @@ class WifiSyncDiscoveryScanner {
 class WifiSyncManifestResponse {
   const WifiSyncManifestResponse({
     required this.meetings,
+    this.transferMode = WifiSyncTransferMode.momAndAudio,
     required this.hostAllowsPhotos,
     required this.hostAllowsAudios,
     required this.hostIncludesPrivate,
   });
 
   final List<WifiSyncManifestItem> meetings;
+  final WifiSyncTransferMode transferMode;
   final bool hostAllowsPhotos;
   final bool hostAllowsAudios;
   final bool hostIncludesPrivate;
@@ -899,6 +958,7 @@ class WifiSyncClient {
           : const <WifiSyncManifestItem>[];
       return WifiSyncManifestResponse(
         meetings: list,
+        transferMode: WifiSyncTransferMode.fromWire(map['transferMode']),
         hostAllowsPhotos: map['includePhotos'] != false,
         hostAllowsAudios: map['includeAudios'] == true,
         hostIncludesPrivate: map['includePrivateItems'] == true,
@@ -917,7 +977,7 @@ class WifiSyncClient {
     required AppDatabase db,
     WifiSyncConflictMode conflictMode = WifiSyncConflictMode.updateExisting,
     bool includePhotos = true,
-    bool includeAudios = false,
+    bool includeAudios = true,
     String receiverName = '',
     Directory? mediaTargetDir,
     void Function(String step)? onProgress,
@@ -976,8 +1036,10 @@ class WifiSyncClient {
         final origName = (desc['fileName'] ?? '').toString();
         if (mediaId.isEmpty) continue;
 
+        final kindLabel = mediaType == 'AUDIO' ? 'Rekaman Audio' : 'Foto';
+        final expectedSize = (desc['sizeBytes'] as num?)?.toInt() ?? 0;
         onProgress?.call(
-          'Mengunduh lampiran ${i + 1}/${mediaDescriptors.length} (${mediaType == 'AUDIO' ? 'Audio' : 'Foto'})...',
+          'Mengunduh $kindLabel ${i + 1}/${mediaDescriptors.length}${expectedSize > 0 ? ' (${AppFormatters.fileSize(expectedSize)})' : ''}...',
         );
         try {
           final encMedia = await _postAndReadBytes(
@@ -985,7 +1047,20 @@ class WifiSyncClient {
             port: peer.port,
             path: '/api/v1/media/${Uri.encodeComponent(mediaId)}',
             body: {'pin': pin.trim()},
-            timeout: const Duration(minutes: 2),
+            timeout: const Duration(minutes: 5),
+            onBytesReceived: (received, total) {
+              if (expectedSize <= 256 * 1024) return;
+              final denom = total > 0 ? total : expectedSize;
+              final pct = denom > 0
+                  ? ((received / denom) * 100).clamp(0, 100).round()
+                  : 0;
+              onProgress?.call(
+                'Mengunduh $kindLabel ${i + 1}/${mediaDescriptors.length} (${AppFormatters.fileSize(received)} • $pct%)...',
+              );
+            },
+          );
+          onProgress?.call(
+            'Mendekripsi $kindLabel ${i + 1}/${mediaDescriptors.length}...',
           );
           final clearBytes = await BackupCryptoService.decryptBytes(
             encryptedBytes: encMedia,
@@ -1031,6 +1106,7 @@ class WifiSyncClient {
     required String path,
     required Map<String, dynamic> body,
     Duration timeout = const Duration(seconds: 20),
+    void Function(int receivedBytes, int totalBytes)? onBytesReceived,
   }) async {
     final uri = Uri(scheme: 'http', host: host, port: port, path: path);
     try {
@@ -1038,11 +1114,19 @@ class WifiSyncClient {
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode(body));
       final resp = await req.close().timeout(timeout);
-      final chunks = <int>[];
+      final totalLen = resp.contentLength;
+      final builder = BytesBuilder(copy: false);
+      var received = 0;
+      var lastReported = 0;
       await for (final chunk in resp) {
-        chunks.addAll(chunk);
+        builder.add(chunk);
+        received += chunk.length;
+        if (onBytesReceived != null && received - lastReported >= 128 * 1024) {
+          lastReported = received;
+          onBytesReceived(received, totalLen);
+        }
       }
-      final bytes = Uint8List.fromList(chunks);
+      final bytes = builder.takeBytes();
       if (resp.statusCode != HttpStatus.ok) {
         var msg = 'Gagal terhubung (HTTP ${resp.statusCode}).';
         try {

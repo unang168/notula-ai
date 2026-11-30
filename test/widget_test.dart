@@ -7,6 +7,7 @@ import 'package:notula_ai/core/providers/app_providers.dart';
 import 'package:notula_ai/core/theme/app_theme.dart';
 import 'package:notula_ai/features/ai_engine/mom_ai_orchestrator.dart';
 import 'package:notula_ai/features/export/mom_export_service.dart';
+import 'package:notula_ai/features/guide/app_guide_screen.dart';
 
 void main() {
   test('buildFormalPdf produces valid non-empty PDF bytes', () async {
@@ -183,6 +184,27 @@ void main() {
           ?.resolve({})
           ?.computeLuminance(),
       greaterThan(0.5),
+    );
+  });
+
+  testWidgets('AppGuideScreen renders quick-start steps and expands contextual topic', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: const AppGuideScreen(initialTopic: GuideTopic.wifiSync),
+      ),
+    );
+    expect(find.text('Panduan NotulaAI'), findsOneWidget);
+    expect(find.text('Mulai Cepat dalam 3 Langkah'), findsOneWidget);
+
+    final wifiHeader =
+        find.text('3. Share & Sync via Wi-Fi Lokal (MOM & Rekaman Suara)');
+    await tester.scrollUntilVisible(wifiHeader, 250);
+    expect(wifiHeader, findsOneWidget);
+    // Verify the contextual wifiSync section is expanded by default
+    expect(
+      find.textContaining('Pastikan kedua HP (Pengirim & Penerima)'),
+      findsOneWidget,
     );
   });
 }

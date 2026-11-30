@@ -591,5 +591,128 @@ data: [DONE]
         }
       }
     });
+
+    test('end-to-end audio-only Wi-Fi share sends voice recording without leaking MOM and merges cleanly onto existing meeting', () async {
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final senderDb = AppDatabase(NativeDatabase.memory());
+      final receiverDb = AppDatabase(NativeDatabase.memory());
+      final tmpDir = await Directory.systemTemp.createTemp('notula_audio_sync_test_');
+      final receiverMediaDir = Directory('${tmpDir.path}/receiver_audio');
+      await receiverMediaDir.create(recursive: true);
+
+      WifiSyncHostServer? host;
+      final client = WifiSyncClient();
+      try {
+        final meetingId = await senderDb.createMeeting(
+          title: 'Rapat BOD Anggaran 2027',
+          templateType: 'BOD',
+          status: 'FINAL',
+        );
+        await senderDb.updateMeetingHeader(
+          meetingId: meetingId,
+          executiveSummary: 'RINGKASAN MOM PENGIRIM TIDAK BOLEH IKUT',
+        );
+        await senderDb.upsertDecision(
+          meetingId: meetingId,
+          content: 'KEPUTUSAN PENGIRIM TIDAK BOLEH IKUT',
+        );
+        await senderDb.addBookmark(
+          meetingId: meetingId,
+          offsetSec: 95,
+          tag: 'DECISION',
+          note: 'Anggaran disetujui',
+        );
+
+        final audioFile = File('${tmpDir.path}/bod_recording.m4a');
+        final audioBytes = Uint8List.fromList(List<int>.generate(2048, (i) => (i * 7) % 256));
+        await audioFile.writeAsBytes(audioBytes, flush: true);
+        await senderDb.addMeetingMedia(
+          meetingId: meetingId,
+          mediaType: 'AUDIO',
+          localPath: audioFile.path,
+          caption: 'Rekaman Utama BOD',
+          durationSec: 185,
+          sizeBytes: audioBytes.length,
+          mimeType: 'audio/m4a',
+        );
+
+        host = WifiSyncHostServer(
+          db: senderDb,
+          senderName: 'Erwin',
+          sharedMeetingIds: [meetingId],
+          transferMode: WifiSyncTransferMode.audioOnly,
+          pin: '778899',
+          enableUdpDiscovery: false,
+        );
+        await host.start(
+          bindAddress: InternetAddress.loopbackIPv4,
+          preferredPort: 0,
+        );
+
+        final peer = await client.pingHost(host: '127.0.0.1', port: host.port);
+        final manifest = await client.fetchManifest(peer: peer, pin: '778899');
+        expect(manifest.transferMode, WifiSyncTransferMode.audioOnly);
+        expect(manifest.hostAllowsAudios, isTrue);
+        expect(manifest.meetings.first.audioCount, 1);
+        expect(manifest.meetings.first.audioBytes, audioBytes.length);
+        expect(manifest.meetings.first.decisionCount, 0);
+
+        // 1. Fresh receiver gets DRAFT meeting + exact audio bytes + bookmark (no sender MOM text!)
+        final summary = await client.pullAndImportMeetings(
+          peer: peer,
+          pin: '778899',
+          selectedMeetingIds: [meetingId],
+          db: receiverDb,
+          mediaTargetDir: receiverMediaDir,
+        );
+        expect(summary.importedCount, 1);
+        expect(summary.mediaSavedCount, 1);
+
+        final received = await receiverDb.getMeetingDetail(meetingId);
+        expect(received, isNotNull);
+        expect(received!.meeting.status, 'DRAFT');
+        expect(received.meeting.executiveSummary, isEmpty);
+        expect(received.decisions, isEmpty);
+        expect(received.bookmarks.length, 1);
+        expect(received.media.length, 1);
+        expect(received.media.first.mediaType, 'AUDIO');
+        expect(await File(received.media.first.localPath).readAsBytes(), audioBytes);
+
+        // 2. Receiver writes their own MOM, then receives another audioOnly sync -> own MOM MUST stay intact!
+        await receiverDb.updateMeetingHeader(
+          meetingId: meetingId,
+          executiveSummary: 'MOM MILIK PENERIMA HARUS AMAN',
+          status: 'FINAL',
+        );
+        await receiverDb.upsertDecision(
+          meetingId: meetingId,
+          content: 'Keputusan milik penerima',
+        );
+
+        final mergeRes = await client.pullAndImportMeetings(
+          peer: peer,
+          pin: '778899',
+          selectedMeetingIds: [meetingId],
+          db: receiverDb,
+          conflictMode: WifiSyncConflictMode.updateExisting,
+          mediaTargetDir: receiverMediaDir,
+        );
+        expect(mergeRes.updatedCount, 1);
+
+        final afterMerge = await receiverDb.getMeetingDetail(meetingId);
+        expect(afterMerge!.meeting.executiveSummary, 'MOM MILIK PENERIMA HARUS AMAN');
+        expect(afterMerge.decisions.length, 1);
+        expect(afterMerge.decisions.first.content, 'Keputusan milik penerima');
+        expect(afterMerge.media.length, 1);
+      } finally {
+        client.close();
+        await host?.dispose();
+        await senderDb.close();
+        await receiverDb.close();
+        if (await tmpDir.exists()) {
+          await tmpDir.delete(recursive: true);
+        }
+      }
+    });
   });
 }
