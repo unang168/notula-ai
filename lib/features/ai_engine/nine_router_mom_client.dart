@@ -139,6 +139,8 @@ class NineRouterMomClient {
     String? systemInstruction,
     List<({Uint8List bytes, String mimeType})> images = const [],
     ({Uint8List bytes, String format})? audioAttachment,
+    List<({Uint8List bytes, String format, String label})> audioAttachments =
+        const [],
     Map<String, dynamic>? jsonSchema,
     int? maxTokens,
   }) async {
@@ -163,17 +165,31 @@ class NineRouterMomClient {
           effectiveSystem.isEmpty ? hint : '$effectiveSystem\n\n$hint';
     }
 
+    final allAudios = <({Uint8List bytes, String format, String label})>[
+      if (audioAttachment != null)
+        (
+          bytes: audioAttachment.bytes,
+          format: audioAttachment.format,
+          label: '',
+        ),
+      ...audioAttachments,
+    ];
+
     final Object userContent;
-    if (images.isNotEmpty || audioAttachment != null) {
+    if (images.isNotEmpty || allAudios.isNotEmpty) {
       final parts = <Map<String, dynamic>>[
         {'type': 'text', 'text': userText},
       ];
-      if (audioAttachment != null) {
+      for (var i = 0; i < allAudios.length; i++) {
+        final aud = allAudios[i];
+        if (aud.label.trim().isNotEmpty) {
+          parts.add({'type': 'text', 'text': aud.label.trim()});
+        }
         parts.add({
           'type': 'input_audio',
           'input_audio': {
-            'data': base64Encode(audioAttachment.bytes),
-            'format': audioAttachment.format,
+            'data': base64Encode(aud.bytes),
+            'format': aud.format,
           },
         });
       }

@@ -76,4 +76,64 @@ class BackupCryptoService {
     }
     return map;
   }
+
+  /// Encrypts arbitrary binary data (e.g. whiteboard photos or audio clips
+  /// sent over same-Wi-Fi peer sync) with AES-256-GCM + PBKDF2 derived from [password].
+  /// Wire format: 16B magic | 16B salt | 12B nonce | 16B GCM MAC | ciphertext.
+  static Future<Uint8List> encryptBytes({
+    required Uint8List data,
+    required String password,
+  }) async {
+    if (password.trim().length < 4) {
+      throw ArgumentError('PIN/Password minimal 4 karakter.');
+    }
+    final rng = Random.secure();
+    final salt = List<int>.generate(16, (_) => rng.nextInt(256));
+    final nonce = List<int>.generate(12, (_) => rng.nextInt(256));
+
+    final secretKey = await _pbkdf2.deriveKeyFromPassword(
+      password: password,
+      nonce: salt,
+    );
+    final box = await _cipher.encrypt(
+      data,
+      secretKey: secretKey,
+      nonce: nonce,
+    );
+
+    final magic = utf8.encode('NOTULA_BIN_V001!'); // exactly 16 bytes
+    final out = BytesBuilder(copy: false)
+      ..add(magic)
+      ..add(salt)
+      ..add(box.nonce)
+      ..add(box.mac.bytes)
+      ..add(box.cipherText);
+    return out.toBytes();
+  }
+
+  static Future<Uint8List> decryptBytes({
+    required Uint8List encryptedBytes,
+    required String password,
+  }) async {
+    const headerLen = 16 + 16 + 12 + 16; // magic + salt + nonce + mac = 60 bytes
+    if (encryptedBytes.length < headerLen) {
+      throw const FormatException('Data terenkripsi tidak lengkap.');
+    }
+    final magic = utf8.decode(encryptedBytes.sublist(0, 16), allowMalformed: true);
+    if (magic != 'NOTULA_BIN_V001!') {
+      throw const FormatException('Header enkripsi media NotulaAI tidak valid.');
+    }
+    final salt = encryptedBytes.sublist(16, 32);
+    final nonce = encryptedBytes.sublist(32, 44);
+    final macBytes = encryptedBytes.sublist(44, 60);
+    final cipherText = encryptedBytes.sublist(60);
+
+    final secretKey = await _pbkdf2.deriveKeyFromPassword(
+      password: password,
+      nonce: salt,
+    );
+    final box = SecretBox(cipherText, nonce: nonce, mac: Mac(macBytes));
+    final clear = await _cipher.decrypt(box, secretKey: secretKey);
+    return Uint8List.fromList(clear);
+  }
 }

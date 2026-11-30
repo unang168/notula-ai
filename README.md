@@ -6,10 +6,10 @@
 
 ## Unduh APK (Gratis via GitHub Releases)
 
-👉 Unduh versi terbaru di **[Halaman Releases NotulaAI](https://github.com/unang168/notula-ai/releases/latest)** lalu pilih file **`NotulaAI-v1.2.0-arm64-v8a.apk`** (untuk sebagian besar HP Android modern 64-bit).
+👉 Unduh versi terbaru di **[Halaman Releases NotulaAI](https://github.com/unang168/notula-ai/releases/latest)** lalu pilih file **`NotulaAI-v1.3.0-arm64-v8a.apk`** (untuk sebagian besar HP Android modern 64-bit).
 
 ### Cara Install di HP Android
-1. Unduh file `NotulaAI-v1.2.0-arm64-v8a.apk` dari menu **Releases** di HP Android Anda.
+1. Unduh file `NotulaAI-v1.3.0-arm64-v8a.apk` dari menu **Releases** di HP Android Anda.
 2. Ketuk file APK hasil unduhan.
 3. Jika Android menampilkan peringatan keamanan, pilih **Setelan / Settings** → aktifkan **Izinkan dari sumber ini (*Install unknown apps*)** untuk browser/File Manager Anda.
 4. Ketuk **Install** dan buka **NotulaAI**.
@@ -42,6 +42,9 @@
   - **Notifikasi Lokal Android:** Pengingat otomatis **H-2**, **H-1**, **Hari-H**, dan **Morning Briefing** hari kerja walaupun aplikasi tertutup.
   - **Meeting Series, Auto Carry-Over & Pre-Meeting Brief:** Tugas belum selesai otomatis terbawa ke rapat seri berikutnya + contekan pembuka rapat 1 layar sebelum masuk ruang rapat.
   - **Tanya Memori Rapat (AI Q&A):** Ajukan pertanyaan lintas seluruh riwayat MOM lengkap dengan sitasi kode & tanggal rapat.
+- **Rincian Revisi Granular ("Dari Apa → Menjadi Apa"):** AI diinstruksikan khusus agar tidak meringkas secara dangkal — setiap poin revisi spesifik (mis. Google Form soal no. 1 diubah menjadi skala rating 1 s/d 10, no. 2 hanya menanyakan hal belum lengkap) dipecah rapi per item ke bagian **Rincian Revisi & Perubahan** di aplikasi, WhatsApp, dan tabel PDF formal.
+- **Regenerate MOM Interaktif (Catatan + Foto + Voice Note Tambahan):** Pada rapat yang sudah memiliki MOM, ketuk tombol ✨ **Regenerate MOM** untuk menambahkan instruksi khusus ke AI (*preset* atau manual), mengunggah foto whiteboard yang tertinggal, atau merekam/import *voice note* klarifikasi tambahan tanpa kehilangan Action Item yang sudah selesai.
+- **Sync & Share Rapat via Wi-Fi Lokal (Antar-Pengguna NotulaAI):** Bagikan satu atau banyak rapat terpilih langsung ke sesama pengguna NotulaAI di jaringan Wi-Fi / Hotspot yang sama tanpa internet. Mendukung penemuan perangkat otomatis (*LAN UDP discovery*), fallback alamat `IP:Port` manual, keamanan **PIN 6 digit + enkripsi AES-256-GCM**, opsi privasi/media, serta sinkronisasi cerdas anti-duplikat.
 - **Keamanan Korporat & Mode Gelap:** Kunci PIN 6 digit + Biometrik (*auto-lock*), kebijakan **Auto-Delete Audio** (*setelah MOM Final* atau *setelah 7 hari*), dukungan Mode Gelap/Terang/Sistem berkontras tinggi, serta **Backup & Restore Terenkripsi (`.notula` — PBKDF2 + AES-256-GCM)**.
 
 ---

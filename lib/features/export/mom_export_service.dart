@@ -31,6 +31,9 @@ class MomExportService {
   }) {
     final m = bundle.meeting;
     final publicDecisions = bundle.decisions.where((d) => !d.isPrivate).toList();
+    final publicRevisions = DetailedRevisionItem.parseJsonString(
+      m.detailedRevisionsJson,
+    ).where((r) => !r.isPrivate).toList();
     final publicActions =
         bundle.actions.where((a) => !a.action.isPrivate).toList();
     final risks = AppDatabase.decodeStringList(m.risksJson);
@@ -118,6 +121,24 @@ class MomExportService {
           buf.writeln('${i + 1}. ${publicDecisions[i].content}');
         }
       }
+
+      if (publicRevisions.isNotEmpty) {
+        buf.writeln('\n*RINCIAN REVISI & PERUBAHAN*');
+        for (var i = 0; i < publicRevisions.length; i++) {
+          final r = publicRevisions[i];
+          buf.writeln('${i + 1}. *${r.displayHeader}*');
+          if (r.beforeState.isNotEmpty) {
+            buf.writeln('   • Sebelum: ${r.beforeState}');
+          }
+          buf.writeln('   • Menjadi: ${r.afterState}');
+          if (r.notes.isNotEmpty) {
+            buf.writeln('   • Catatan: ${r.notes}');
+          }
+          if (r.picName.isNotEmpty) {
+            buf.writeln('   • PIC: ${r.picName}');
+          }
+        }
+      }
     }
 
     if (publicActions.isNotEmpty) {
@@ -195,6 +216,9 @@ class MomExportService {
   }) async {
     final m = bundle.meeting;
     final publicDecisions = bundle.decisions.where((d) => !d.isPrivate).toList();
+    final publicRevisions = DetailedRevisionItem.parseJsonString(
+      m.detailedRevisionsJson,
+    ).where((r) => !r.isPrivate).toList();
     final publicActions =
         bundle.actions.where((a) => !a.action.isPrivate).toList();
     final risks = AppDatabase.decodeStringList(m.risksJson);
@@ -592,6 +616,55 @@ class MomExportService {
                 ),
               );
             }),
+          ],
+
+          if (publicRevisions.isNotEmpty) ...[
+            pw.SizedBox(height: 14),
+            _pdfSectionTitle(
+              'RINCIAN REVISI & PERUBAHAN (SEBELUM -> SESUDAH)',
+              navy,
+            ),
+            pw.SizedBox(height: 6),
+            pw.Table(
+              border: pw.TableBorder.all(color: border, width: 0.6),
+              columnWidths: {
+                0: const pw.FixedColumnWidth(24),
+                1: const pw.FlexColumnWidth(2.0),
+                2: const pw.FlexColumnWidth(2.2),
+                3: const pw.FlexColumnWidth(3.0),
+                4: const pw.FlexColumnWidth(1.3),
+              },
+              children: [
+                pw.TableRow(
+                  decoration: pw.BoxDecoration(color: navy),
+                  children: [
+                    _pdfTh('No'),
+                    _pdfTh('Objek / Item'),
+                    _pdfTh('Kondisi Awal'),
+                    _pdfTh('Perubahan Menjadi'),
+                    _pdfTh('PIC'),
+                  ],
+                ),
+                ...List.generate(publicRevisions.length, (i) {
+                  final r = publicRevisions[i];
+                  final afterText = r.notes.isNotEmpty
+                      ? '${r.afterState}\nCatatan: ${r.notes}'
+                      : r.afterState;
+                  return pw.TableRow(
+                    decoration: pw.BoxDecoration(
+                      color: i.isOdd ? lightBg : PdfColors.white,
+                    ),
+                    children: [
+                      _pdfTd('${i + 1}', align: pw.TextAlign.center),
+                      _pdfTd(r.displayHeader.replaceAll('—', '-')),
+                      _pdfTd(r.beforeState.isNotEmpty ? r.beforeState : '-'),
+                      _pdfTd(afterText),
+                      _pdfTd(r.picName.isNotEmpty ? r.picName : '-'),
+                    ],
+                  );
+                }),
+              ],
+            ),
           ],
 
           if (publicActions.isNotEmpty) ...[

@@ -1325,6 +1325,18 @@ class $MeetingsTableTable extends MeetingsTable
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _detailedRevisionsJsonMeta =
+      const VerificationMeta('detailedRevisionsJson');
+  @override
+  late final GeneratedColumn<String> detailedRevisionsJson =
+      GeneratedColumn<String>(
+        'detailed_revisions_json',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+        defaultValue: const Constant('[]'),
+      );
   static const VerificationMeta _risksJsonMeta = const VerificationMeta(
     'risksJson',
   );
@@ -1501,6 +1513,7 @@ class $MeetingsTableTable extends MeetingsTable
     captureMode,
     templateType,
     executiveSummary,
+    detailedRevisionsJson,
     risksJson,
     parkingLotJson,
     internalNotes,
@@ -1591,6 +1604,15 @@ class $MeetingsTableTable extends MeetingsTable
         executiveSummary.isAcceptableOrUnknown(
           data['executive_summary']!,
           _executiveSummaryMeta,
+        ),
+      );
+    }
+    if (data.containsKey('detailed_revisions_json')) {
+      context.handle(
+        _detailedRevisionsJsonMeta,
+        detailedRevisionsJson.isAcceptableOrUnknown(
+          data['detailed_revisions_json']!,
+          _detailedRevisionsJsonMeta,
         ),
       );
     }
@@ -1757,6 +1779,10 @@ class $MeetingsTableTable extends MeetingsTable
         DriftSqlType.string,
         data['${effectivePrefix}executive_summary'],
       )!,
+      detailedRevisionsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}detailed_revisions_json'],
+      )!,
       risksJson: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}risks_json'],
@@ -1833,6 +1859,7 @@ class MeetingsTableData extends DataClass
   final String captureMode;
   final String templateType;
   final String executiveSummary;
+  final String detailedRevisionsJson;
   final String risksJson;
   final String parkingLotJson;
   final String internalNotes;
@@ -1857,6 +1884,7 @@ class MeetingsTableData extends DataClass
     required this.captureMode,
     required this.templateType,
     required this.executiveSummary,
+    required this.detailedRevisionsJson,
     required this.risksJson,
     required this.parkingLotJson,
     required this.internalNotes,
@@ -1886,6 +1914,7 @@ class MeetingsTableData extends DataClass
     map['capture_mode'] = Variable<String>(captureMode);
     map['template_type'] = Variable<String>(templateType);
     map['executive_summary'] = Variable<String>(executiveSummary);
+    map['detailed_revisions_json'] = Variable<String>(detailedRevisionsJson);
     map['risks_json'] = Variable<String>(risksJson);
     map['parking_lot_json'] = Variable<String>(parkingLotJson);
     map['internal_notes'] = Variable<String>(internalNotes);
@@ -1922,6 +1951,7 @@ class MeetingsTableData extends DataClass
       captureMode: Value(captureMode),
       templateType: Value(templateType),
       executiveSummary: Value(executiveSummary),
+      detailedRevisionsJson: Value(detailedRevisionsJson),
       risksJson: Value(risksJson),
       parkingLotJson: Value(parkingLotJson),
       internalNotes: Value(internalNotes),
@@ -1958,6 +1988,9 @@ class MeetingsTableData extends DataClass
       captureMode: serializer.fromJson<String>(json['captureMode']),
       templateType: serializer.fromJson<String>(json['templateType']),
       executiveSummary: serializer.fromJson<String>(json['executiveSummary']),
+      detailedRevisionsJson: serializer.fromJson<String>(
+        json['detailedRevisionsJson'],
+      ),
       risksJson: serializer.fromJson<String>(json['risksJson']),
       parkingLotJson: serializer.fromJson<String>(json['parkingLotJson']),
       internalNotes: serializer.fromJson<String>(json['internalNotes']),
@@ -1995,6 +2028,7 @@ class MeetingsTableData extends DataClass
       'captureMode': serializer.toJson<String>(captureMode),
       'templateType': serializer.toJson<String>(templateType),
       'executiveSummary': serializer.toJson<String>(executiveSummary),
+      'detailedRevisionsJson': serializer.toJson<String>(detailedRevisionsJson),
       'risksJson': serializer.toJson<String>(risksJson),
       'parkingLotJson': serializer.toJson<String>(parkingLotJson),
       'internalNotes': serializer.toJson<String>(internalNotes),
@@ -2024,6 +2058,7 @@ class MeetingsTableData extends DataClass
     String? captureMode,
     String? templateType,
     String? executiveSummary,
+    String? detailedRevisionsJson,
     String? risksJson,
     String? parkingLotJson,
     String? internalNotes,
@@ -2048,6 +2083,7 @@ class MeetingsTableData extends DataClass
     captureMode: captureMode ?? this.captureMode,
     templateType: templateType ?? this.templateType,
     executiveSummary: executiveSummary ?? this.executiveSummary,
+    detailedRevisionsJson: detailedRevisionsJson ?? this.detailedRevisionsJson,
     risksJson: risksJson ?? this.risksJson,
     parkingLotJson: parkingLotJson ?? this.parkingLotJson,
     internalNotes: internalNotes ?? this.internalNotes,
@@ -2085,6 +2121,9 @@ class MeetingsTableData extends DataClass
       executiveSummary: data.executiveSummary.present
           ? data.executiveSummary.value
           : this.executiveSummary,
+      detailedRevisionsJson: data.detailedRevisionsJson.present
+          ? data.detailedRevisionsJson.value
+          : this.detailedRevisionsJson,
       risksJson: data.risksJson.present ? data.risksJson.value : this.risksJson,
       parkingLotJson: data.parkingLotJson.present
           ? data.parkingLotJson.value
@@ -2134,6 +2173,7 @@ class MeetingsTableData extends DataClass
           ..write('captureMode: $captureMode, ')
           ..write('templateType: $templateType, ')
           ..write('executiveSummary: $executiveSummary, ')
+          ..write('detailedRevisionsJson: $detailedRevisionsJson, ')
           ..write('risksJson: $risksJson, ')
           ..write('parkingLotJson: $parkingLotJson, ')
           ..write('internalNotes: $internalNotes, ')
@@ -2163,6 +2203,7 @@ class MeetingsTableData extends DataClass
     captureMode,
     templateType,
     executiveSummary,
+    detailedRevisionsJson,
     risksJson,
     parkingLotJson,
     internalNotes,
@@ -2191,6 +2232,7 @@ class MeetingsTableData extends DataClass
           other.captureMode == this.captureMode &&
           other.templateType == this.templateType &&
           other.executiveSummary == this.executiveSummary &&
+          other.detailedRevisionsJson == this.detailedRevisionsJson &&
           other.risksJson == this.risksJson &&
           other.parkingLotJson == this.parkingLotJson &&
           other.internalNotes == this.internalNotes &&
@@ -2217,6 +2259,7 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
   final Value<String> captureMode;
   final Value<String> templateType;
   final Value<String> executiveSummary;
+  final Value<String> detailedRevisionsJson;
   final Value<String> risksJson;
   final Value<String> parkingLotJson;
   final Value<String> internalNotes;
@@ -2242,6 +2285,7 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     this.captureMode = const Value.absent(),
     this.templateType = const Value.absent(),
     this.executiveSummary = const Value.absent(),
+    this.detailedRevisionsJson = const Value.absent(),
     this.risksJson = const Value.absent(),
     this.parkingLotJson = const Value.absent(),
     this.internalNotes = const Value.absent(),
@@ -2268,6 +2312,7 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     this.captureMode = const Value.absent(),
     this.templateType = const Value.absent(),
     this.executiveSummary = const Value.absent(),
+    this.detailedRevisionsJson = const Value.absent(),
     this.risksJson = const Value.absent(),
     this.parkingLotJson = const Value.absent(),
     this.internalNotes = const Value.absent(),
@@ -2298,6 +2343,7 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     Expression<String>? captureMode,
     Expression<String>? templateType,
     Expression<String>? executiveSummary,
+    Expression<String>? detailedRevisionsJson,
     Expression<String>? risksJson,
     Expression<String>? parkingLotJson,
     Expression<String>? internalNotes,
@@ -2324,6 +2370,8 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
       if (captureMode != null) 'capture_mode': captureMode,
       if (templateType != null) 'template_type': templateType,
       if (executiveSummary != null) 'executive_summary': executiveSummary,
+      if (detailedRevisionsJson != null)
+        'detailed_revisions_json': detailedRevisionsJson,
       if (risksJson != null) 'risks_json': risksJson,
       if (parkingLotJson != null) 'parking_lot_json': parkingLotJson,
       if (internalNotes != null) 'internal_notes': internalNotes,
@@ -2356,6 +2404,7 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     Value<String>? captureMode,
     Value<String>? templateType,
     Value<String>? executiveSummary,
+    Value<String>? detailedRevisionsJson,
     Value<String>? risksJson,
     Value<String>? parkingLotJson,
     Value<String>? internalNotes,
@@ -2382,6 +2431,8 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
       captureMode: captureMode ?? this.captureMode,
       templateType: templateType ?? this.templateType,
       executiveSummary: executiveSummary ?? this.executiveSummary,
+      detailedRevisionsJson:
+          detailedRevisionsJson ?? this.detailedRevisionsJson,
       risksJson: risksJson ?? this.risksJson,
       parkingLotJson: parkingLotJson ?? this.parkingLotJson,
       internalNotes: internalNotes ?? this.internalNotes,
@@ -2430,6 +2481,11 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
     }
     if (executiveSummary.present) {
       map['executive_summary'] = Variable<String>(executiveSummary.value);
+    }
+    if (detailedRevisionsJson.present) {
+      map['detailed_revisions_json'] = Variable<String>(
+        detailedRevisionsJson.value,
+      );
     }
     if (risksJson.present) {
       map['risks_json'] = Variable<String>(risksJson.value);
@@ -2497,6 +2553,7 @@ class MeetingsTableCompanion extends UpdateCompanion<MeetingsTableData> {
           ..write('captureMode: $captureMode, ')
           ..write('templateType: $templateType, ')
           ..write('executiveSummary: $executiveSummary, ')
+          ..write('detailedRevisionsJson: $detailedRevisionsJson, ')
           ..write('risksJson: $risksJson, ')
           ..write('parkingLotJson: $parkingLotJson, ')
           ..write('internalNotes: $internalNotes, ')
@@ -6287,6 +6344,7 @@ typedef $$MeetingsTableTableCreateCompanionBuilder =
       Value<String> captureMode,
       Value<String> templateType,
       Value<String> executiveSummary,
+      Value<String> detailedRevisionsJson,
       Value<String> risksJson,
       Value<String> parkingLotJson,
       Value<String> internalNotes,
@@ -6314,6 +6372,7 @@ typedef $$MeetingsTableTableUpdateCompanionBuilder =
       Value<String> captureMode,
       Value<String> templateType,
       Value<String> executiveSummary,
+      Value<String> detailedRevisionsJson,
       Value<String> risksJson,
       Value<String> parkingLotJson,
       Value<String> internalNotes,
@@ -6382,6 +6441,11 @@ class $$MeetingsTableTableFilterComposer
 
   ColumnFilters<String> get executiveSummary => $composableBuilder(
     column: $table.executiveSummary,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get detailedRevisionsJson => $composableBuilder(
+    column: $table.detailedRevisionsJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -6510,6 +6574,11 @@ class $$MeetingsTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get detailedRevisionsJson => $composableBuilder(
+    column: $table.detailedRevisionsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get risksJson => $composableBuilder(
     column: $table.risksJson,
     builder: (column) => ColumnOrderings(column),
@@ -6623,6 +6692,11 @@ class $$MeetingsTableTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get detailedRevisionsJson => $composableBuilder(
+    column: $table.detailedRevisionsJson,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get risksJson =>
       $composableBuilder(column: $table.risksJson, builder: (column) => column);
 
@@ -6730,6 +6804,7 @@ class $$MeetingsTableTableTableManager
                 Value<String> captureMode = const Value.absent(),
                 Value<String> templateType = const Value.absent(),
                 Value<String> executiveSummary = const Value.absent(),
+                Value<String> detailedRevisionsJson = const Value.absent(),
                 Value<String> risksJson = const Value.absent(),
                 Value<String> parkingLotJson = const Value.absent(),
                 Value<String> internalNotes = const Value.absent(),
@@ -6755,6 +6830,7 @@ class $$MeetingsTableTableTableManager
                 captureMode: captureMode,
                 templateType: templateType,
                 executiveSummary: executiveSummary,
+                detailedRevisionsJson: detailedRevisionsJson,
                 risksJson: risksJson,
                 parkingLotJson: parkingLotJson,
                 internalNotes: internalNotes,
@@ -6782,6 +6858,7 @@ class $$MeetingsTableTableTableManager
                 Value<String> captureMode = const Value.absent(),
                 Value<String> templateType = const Value.absent(),
                 Value<String> executiveSummary = const Value.absent(),
+                Value<String> detailedRevisionsJson = const Value.absent(),
                 Value<String> risksJson = const Value.absent(),
                 Value<String> parkingLotJson = const Value.absent(),
                 Value<String> internalNotes = const Value.absent(),
@@ -6807,6 +6884,7 @@ class $$MeetingsTableTableTableManager
                 captureMode: captureMode,
                 templateType: templateType,
                 executiveSummary: executiveSummary,
+                detailedRevisionsJson: detailedRevisionsJson,
                 risksJson: risksJson,
                 parkingLotJson: parkingLotJson,
                 internalNotes: internalNotes,

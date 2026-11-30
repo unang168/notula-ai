@@ -20,6 +20,8 @@ void main() {
       captureMode: 'LIVE',
       templateType: 'BOD',
       executiveSummary: 'BOD menyetujui efisiensi biaya operasional 12%.',
+      detailedRevisionsJson:
+          '[{"topic":"Google Form Evaluasi","item_ref":"Soal No. 1","before_state":"Isian singkat","after_state":"Diubah menjadi skala rating 1 s/d 10","notes":"Agar mudah dikuantifikasi","pic_name":"Budi Santoso","is_private":false}]',
       risksJson: '["Vendor terlambat kirim"]',
       parkingLotJson: '["Review KPI 2027"]',
       internalNotes: 'Catatan rahasia manager',

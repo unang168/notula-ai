@@ -11,6 +11,8 @@ import 'package:notula_ai/core/utils/formatters.dart';
 import 'package:notula_ai/features/actions/follow_up_sheet.dart';
 import 'package:notula_ai/features/ai_engine/ai_models.dart';
 import 'package:notula_ai/features/export/mom_export_service.dart';
+import 'package:notula_ai/features/meetings/regenerate_mom_sheet.dart';
+import 'package:notula_ai/features/wifi_sync/wifi_sync_screen.dart';
 
 class MeetingDetailScreen extends ConsumerStatefulWidget {
   const MeetingDetailScreen({
@@ -85,28 +87,116 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
     }
   }
 
+  String _buildPreviousMomContext(MeetingDetailBundle bundle) {
+    final buf = StringBuffer();
+    final m = bundle.meeting;
+    if (m.executiveSummary.trim().isNotEmpty) {
+      buf.writeln('Ringkasan sebelumnya: ${m.executiveSummary.trim()}');
+    }
+    if (bundle.decisions.isNotEmpty) {
+      buf.writeln('Keputusan sebelumnya:');
+      for (final d in bundle.decisions) {
+        buf.writeln('- ${d.content}');
+      }
+    }
+    final prevRevs =
+        DetailedRevisionItem.parseJsonString(m.detailedRevisionsJson);
+    if (prevRevs.isNotEmpty) {
+      buf.writeln('Rincian revisi sebelumnya:');
+      for (final r in prevRevs) {
+        final before =
+            r.beforeState.isNotEmpty ? ' (Sebelum: ${r.beforeState})' : '';
+        buf.writeln('- ${r.displayHeader}$before -> ${r.afterState}');
+      }
+    }
+    if (bundle.actions.isNotEmpty) {
+      buf.writeln('Action Items sebelumnya:');
+      for (final a in bundle.actions) {
+        final detail =
+            a.action.detail.isNotEmpty ? ' | Detail: ${a.action.detail}' : '';
+        buf.writeln(
+          '- ${a.action.title}$detail | PIC: ${a.displayPicName} | Status: ${a.action.status}',
+        );
+      }
+    }
+    if (m.transcriptText.trim().isNotEmpty) {
+      final snippet = m.transcriptText.trim();
+      buf.writeln(
+        'Transkrip sebelumnya:\n${snippet.length > 3500 ? '${snippet.substring(0, 3500)}...' : snippet}',
+      );
+    }
+    return buf.toString().trim();
+  }
+
   Future<void> _reprocessWithAi(MeetingDetailBundle bundle) async {
+    final input = await RegenerateMomSheet.show(context, bundle: bundle);
+    if (input == null || !mounted) return;
+
     setState(() {
       _isReprocessing = true;
-      _reprocessStep = 'Memproses ulang dengan AI...';
+      _reprocessStep = 'Menyimpan lampiran tambahan & menyiapkan bahan AI...';
     });
+
+    final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
+    lockNotifier.acquire();
     try {
       final db = ref.read(databaseProvider);
+
+      // Persist newly added photos & voice notes so they remain attached to the meeting
+      for (final img in input.newImages) {
+        await db.addMeetingMedia(
+          meetingId: bundle.meeting.id,
+          mediaType: 'IMAGE',
+          localPath: img.path,
+          caption: img.label.isNotEmpty
+              ? img.label
+              : 'Foto tambahan (Regenerate MOM)',
+          sizeBytes: img.sizeBytes,
+          mimeType: img.mimeType,
+        );
+      }
+      for (final aud in input.newAudios) {
+        await db.addMeetingMedia(
+          meetingId: bundle.meeting.id,
+          mediaType: 'AUDIO',
+          localPath: aud.path,
+          caption: aud.label.isNotEmpty
+              ? aud.label
+              : 'Voice Note Tambahan (Regenerate MOM)',
+          durationSec: aud.durationSec,
+          sizeBytes: aud.sizeBytes,
+          mimeType: aud.mimeType,
+        );
+      }
+
+      final freshBundle =
+          await db.getMeetingDetail(bundle.meeting.id) ?? bundle;
       final directory = await db.getAllActivePeople();
-      final audios = bundle.media.where((m) => m.mediaType == 'AUDIO').toList();
-      final images = bundle.media.where((m) => m.mediaType == 'IMAGE').toList();
+      final audios =
+          freshBundle.media.where((m) => m.mediaType == 'AUDIO').toList();
+      final images =
+          freshBundle.media.where((m) => m.mediaType == 'IMAGE').toList();
+
+      final previousContext = input.includePreviousMomContext
+          ? _buildPreviousMomContext(freshBundle)
+          : '';
+
       final extracted = await ref.read(aiOrchestratorProvider).extractMom(
-            heldAt: bundle.meeting.heldAt,
-            initialTitle: bundle.meeting.title,
-            templateType: bundle.meeting.templateType,
-            captureMode: bundle.meeting.captureMode,
+            heldAt: freshBundle.meeting.heldAt,
+            initialTitle: freshBundle.meeting.title,
+            templateType: freshBundle.meeting.templateType,
+            captureMode: freshBundle.meeting.captureMode,
             directoryPeople: directory,
             selectedParticipantIds:
-                bundle.participants.map((p) => p.id).toList(),
-            bookmarks: bundle.bookmarks,
+                freshBundle.participants.map((p) => p.id).toList(),
+            bookmarks: freshBundle.bookmarks,
             audioMedia: audios,
             imageMedia: images,
-            manualNotes: bundle.meeting.executiveSummary,
+            manualNotes: input.includePreviousMomContext
+                ? ''
+                : freshBundle.meeting.executiveSummary,
+            regenerationInstruction: input.extraNote,
+            previousMomContext: previousContext,
             onProgress: (step) {
               if (mounted) setState(() => _reprocessStep = step);
             },
@@ -114,7 +204,7 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
 
       SpeakerAnalysisResult? enrichedSpeakers = extracted.speakerAnalysis;
       final autoMatchedIds = <String>{
-        ...bundle.participants.map((p) => p.id),
+        ...freshBundle.participants.map((p) => p.id),
       };
       if (enrichedSpeakers != null) {
         final updatedList = enrichedSpeakers.speakers.map((s) {
@@ -159,10 +249,13 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
       }).toList();
 
       await db.saveAiExtractionResult(
-        meetingId: bundle.meeting.id,
+        meetingId: freshBundle.meeting.id,
         title: extracted.suggestedTitle,
-        templateType: bundle.meeting.templateType,
+        templateType: freshBundle.meeting.templateType,
         executiveSummary: extracted.executiveSummary,
+        detailedRevisionsJson: DetailedRevisionItem.encodeJsonString(
+          extracted.detailedRevisions,
+        ),
         risks: extracted.risksAndBlockers,
         parkingLot: extracted.parkingLot,
         transcriptClean: extracted.transcriptClean,
@@ -173,6 +266,7 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
             .map((d) => (content: d.content, timestampHint: d.timestampHint))
             .toList(),
         actionItems: mappedActions,
+        preserveCompletedActions: input.preserveCompletedActions,
       );
       await ref.read(notificationServiceProvider).rescheduleAll();
       if (!mounted) return;
@@ -181,14 +275,23 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
         _reviewBannerVisible = true;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('MOM berhasil disusun ulang oleh AI!')),
+        SnackBar(
+          backgroundColor: AppColors.success,
+          content: Text(
+            extracted.detailedRevisions.isNotEmpty
+                ? 'MOM berhasil di-regenerate (${extracted.detailedRevisions.length} rincian revisi & ${mappedActions.length} action item)!'
+                : 'MOM berhasil di-regenerate oleh AI!',
+          ),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
       setState(() => _isReprocessing = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Gagal proses ulang AI: $e')),
+        SnackBar(content: Text('Gagal regenerate MOM: $e')),
       );
+    } finally {
+      lockNotifier.release();
     }
   }
 
@@ -547,6 +650,192 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
             meetingId: meetingId,
             content: ctrl.text.trim(),
             isPrivate: isPrivate,
+          );
+    }
+  }
+
+  Future<void> _upsertRevisionDialog(
+    MeetingDetailBundle bundle, {
+    int? editIndex,
+  }) async {
+    final current = DetailedRevisionItem.parseJsonString(
+      bundle.meeting.detailedRevisionsJson,
+    );
+    final existing =
+        (editIndex != null && editIndex >= 0 && editIndex < current.length)
+            ? current[editIndex]
+            : null;
+
+    final topicCtrl = TextEditingController(text: existing?.topic ?? '');
+    final refCtrl = TextEditingController(text: existing?.itemRef ?? '');
+    final beforeCtrl = TextEditingController(text: existing?.beforeState ?? '');
+    final afterCtrl = TextEditingController(text: existing?.afterState ?? '');
+    final notesCtrl = TextEditingController(text: existing?.notes ?? '');
+    final picCtrl = TextEditingController(text: existing?.picName ?? '');
+    var isPrivate = existing?.isPrivate ?? false;
+
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            0,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      existing == null
+                          ? 'Tambah Rincian Revisi'
+                          : 'Edit Rincian Revisi',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (existing != null)
+                      IconButton(
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          color: AppColors.danger,
+                        ),
+                        onPressed: () => Navigator.pop(ctx, 'delete'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: TextField(
+                        controller: topicCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Objek / Dokumen *',
+                          hintText: 'Contoh: Google Form',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: TextField(
+                        controller: refCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Item / Nomor',
+                          hintText: 'Soal No. 1',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: beforeCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Kondisi Awal / Sebelum (Opsional)',
+                    hintText: 'Contoh: Format pertanyaan isian singkat',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: afterCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Diubah Menjadi / Ketentuan Final *',
+                    hintText: 'Contoh: Diubah menjadi soal skala rating 1 s/d 10',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: TextField(
+                        controller: notesCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Catatan / Alasan (Opsional)',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: TextField(
+                        controller: picCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'PIC',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Privat (jangan ikut di-share)'),
+                  value: isPrivate,
+                  onChanged: (v) => setModalState(() => isPrivate = v),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.primaryButtonBg(ctx),
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () => Navigator.pop(ctx, 'save'),
+                    child: const Text('Simpan Rincian Revisi'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (action == 'delete' && editIndex != null) {
+      final next = List<DetailedRevisionItem>.from(current)..removeAt(editIndex);
+      await ref.read(databaseProvider).updateMeetingHeader(
+            meetingId: bundle.meeting.id,
+            detailedRevisionsJson: DetailedRevisionItem.encodeJsonString(next),
+          );
+    } else if (action == 'save' && afterCtrl.text.trim().isNotEmpty) {
+      final item = DetailedRevisionItem(
+        topic: topicCtrl.text.trim().isNotEmpty
+            ? topicCtrl.text.trim()
+            : 'Perubahan Umum',
+        itemRef: refCtrl.text.trim(),
+        beforeState: beforeCtrl.text.trim(),
+        afterState: afterCtrl.text.trim(),
+        notes: notesCtrl.text.trim(),
+        picName: picCtrl.text.trim(),
+        isPrivate: isPrivate,
+      );
+      final next = List<DetailedRevisionItem>.from(current);
+      if (editIndex != null && editIndex >= 0 && editIndex < next.length) {
+        next[editIndex] = item;
+      } else {
+        next.add(item);
+      }
+      await ref.read(databaseProvider).updateMeetingHeader(
+            meetingId: bundle.meeting.id,
+            detailedRevisionsJson: DetailedRevisionItem.encodeJsonString(next),
           );
     }
   }
@@ -991,6 +1280,9 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
             m.lastPdfLetterheadVersion < profile.letterheadVersion;
         final risks = AppDatabase.decodeStringList(m.risksJson);
         final parking = AppDatabase.decodeStringList(m.parkingLotJson);
+        final detailedRevisions = DetailedRevisionItem.parseJsonString(
+          m.detailedRevisionsJson,
+        );
         final speakerAnalysis =
             SpeakerAnalysisResult.tryParseJsonString(m.speakerAnalysisJson);
         final audios =
@@ -1006,6 +1298,25 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
             ),
             actions: [
               IconButton(
+                tooltip: 'Regenerate MOM dengan AI',
+                icon: const Icon(Icons.auto_awesome_rounded),
+                onPressed: () => _reprocessWithAi(bundle),
+              ),
+              IconButton(
+                tooltip: 'Bagikan via Wi-Fi Lokal',
+                icon: const Icon(Icons.wifi_tethering_rounded),
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => WifiSyncScreen(
+                        initialTab: 0,
+                        preselectedMeetingIds: {m.id},
+                      ),
+                    ),
+                  );
+                },
+              ),
+              IconButton(
                 tooltip: 'Edit Header & Ringkasan',
                 icon: const Icon(Icons.edit_outlined),
                 onPressed: () => _editHeaderDialog(bundle),
@@ -1015,6 +1326,17 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                   switch (value) {
                     case 'reprocess':
                       await _reprocessWithAi(bundle);
+                    case 'wifi_share':
+                      if (context.mounted) {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => WifiSyncScreen(
+                              initialTab: 0,
+                              preselectedMeetingIds: {m.id},
+                            ),
+                          ),
+                        );
+                      }
                     case 'regenerate_pdf':
                       await _regeneratePdfOnly(bundle);
                     case 'delete_audio':
@@ -1067,7 +1389,15 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                     child: ListTile(
                       dense: true,
                       leading: Icon(Icons.auto_awesome_rounded),
-                      title: Text('Proses Ulang dengan AI'),
+                      title: Text('Regenerate MOM (Note / Foto / VN)'),
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'wifi_share',
+                    child: ListTile(
+                      dense: true,
+                      leading: Icon(Icons.wifi_tethering_rounded),
+                      title: Text('Bagikan via Wi-Fi Lokal'),
                     ),
                   ),
                   const PopupMenuItem(
@@ -1356,7 +1686,7 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                                           CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          'Rekaman Audio (${AppFormatters.fileSize(a.sizeBytes)})',
+                                          '${a.caption.trim().isNotEmpty ? a.caption.trim() : 'Rekaman Audio'} (${AppFormatters.fileSize(a.sizeBytes)})',
                                           style: const TextStyle(
                                             fontWeight: FontWeight.w700,
                                             fontSize: 13,
@@ -1497,6 +1827,170 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                         }).toList(),
                       ),
                     ),
+
+                  // Detailed Revisions & Changes (Before -> After) Section
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Rincian Revisi & Perubahan (${detailedRevisions.length})',
+                        style: const TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      TextButton.icon(
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('Tambah'),
+                        onPressed: () => _upsertRevisionDialog(bundle),
+                      ),
+                    ],
+                  ),
+                  if (detailedRevisions.isEmpty)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Text(
+                          'Belum ada poin revisi spesifik (dari apa → menjadi apa). Gunakan tombol ✨ Regenerate MOM di atas atau "+ Tambah" untuk merinci.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    ...detailedRevisions.asMap().entries.map((entry) {
+                      final idx = entry.key;
+                      final rev = entry.value;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Card(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () => _upsertRevisionDialog(
+                              bundle,
+                              editIndex: idx,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(13),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            _ChipTag(
+                                              text: rev.topic,
+                                              color: AppColors.primaryAccent(
+                                                context,
+                                              ),
+                                            ),
+                                            if (rev.itemRef.isNotEmpty)
+                                              _ChipTag(
+                                                text: rev.itemRef,
+                                                color: AppColors.bodAccent(
+                                                  context,
+                                                ),
+                                              ),
+                                            if (rev.picName.isNotEmpty)
+                                              _ChipTag(
+                                                text: 'PIC: ${rev.picName}',
+                                                color: AppColors.tealAccent(
+                                                  context,
+                                                ),
+                                              ),
+                                            if (rev.isPrivate)
+                                              const _ChipTag(
+                                                text: 'PRIVAT',
+                                                color: Color(0xFF94A3B8),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      const Icon(
+                                        Icons.edit_outlined,
+                                        size: 16,
+                                      ),
+                                    ],
+                                  ),
+                                  if (rev.beforeState.isNotEmpty) ...[
+                                    const SizedBox(height: 8),
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Icon(
+                                          Icons.remove_circle_outline_rounded,
+                                          size: 15,
+                                          color: AppColors.dangerAccent(context),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            'Sebelum: ${rev.beforeState}',
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(
+                                        Icons.arrow_forward_rounded,
+                                        size: 15,
+                                        color: AppColors.successAccent(context),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          'Menjadi: ${rev.afterState}',
+                                          style: const TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w700,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (rev.notes.isNotEmpty) ...[
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      'Catatan: ${rev.notes}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontStyle: FontStyle.italic,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
 
                   // Action Items Section
                   const SizedBox(height: 14),

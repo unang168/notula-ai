@@ -274,12 +274,122 @@ class SpeakerAnalysisResult {
   }
 }
 
+class DetailedRevisionItem {
+  const DetailedRevisionItem({
+    required this.topic,
+    this.itemRef = '',
+    this.beforeState = '',
+    required this.afterState,
+    this.notes = '',
+    this.picName = '',
+    this.isPrivate = false,
+  });
+
+  final String topic;
+  final String itemRef;
+  final String beforeState;
+  final String afterState;
+  final String notes;
+  final String picName;
+  final bool isPrivate;
+
+  String get displayHeader {
+    final t = topic.trim();
+    final r = itemRef.trim();
+    if (t.isNotEmpty && r.isNotEmpty) return '$t — $r';
+    return t.isNotEmpty ? t : (r.isNotEmpty ? r : 'Revisi');
+  }
+
+  DetailedRevisionItem copyWith({
+    String? topic,
+    String? itemRef,
+    String? beforeState,
+    String? afterState,
+    String? notes,
+    String? picName,
+    bool? isPrivate,
+  }) {
+    return DetailedRevisionItem(
+      topic: topic ?? this.topic,
+      itemRef: itemRef ?? this.itemRef,
+      beforeState: beforeState ?? this.beforeState,
+      afterState: afterState ?? this.afterState,
+      notes: notes ?? this.notes,
+      picName: picName ?? this.picName,
+      isPrivate: isPrivate ?? this.isPrivate,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'topic': topic.trim(),
+        'item_ref': itemRef.trim(),
+        'before_state': beforeState.trim(),
+        'after_state': afterState.trim(),
+        'notes': notes.trim(),
+        'pic_name': picName.trim(),
+        'is_private': isPrivate,
+      };
+
+  static DetailedRevisionItem? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final after =
+        (raw['after_state'] ?? raw['after'] ?? raw['change_to'] ?? raw['detail'] ?? '')
+            .toString()
+            .trim();
+    final topic =
+        (raw['topic'] ?? raw['object'] ?? raw['target'] ?? raw['subject'] ?? '')
+            .toString()
+            .trim();
+    if (after.isEmpty && topic.isEmpty) return null;
+    return DetailedRevisionItem(
+      topic: topic.isNotEmpty ? topic : 'Perubahan Umum',
+      itemRef: (raw['item_ref'] ?? raw['item'] ?? raw['section'] ?? raw['number'] ?? '')
+          .toString()
+          .trim(),
+      beforeState:
+          (raw['before_state'] ?? raw['before'] ?? raw['from'] ?? '')
+              .toString()
+              .trim(),
+      afterState: after.isNotEmpty ? after : topic,
+      notes: (raw['notes'] ?? raw['reason'] ?? raw['remarks'] ?? '')
+          .toString()
+          .trim(),
+      picName: (raw['pic_name'] ?? raw['pic'] ?? '').toString().trim(),
+      isPrivate: raw['is_private'] == true,
+    );
+  }
+
+  static List<DetailedRevisionItem> parseList(dynamic raw) {
+    if (raw is! List) return const [];
+    final items = <DetailedRevisionItem>[];
+    for (final entry in raw) {
+      final parsed = fromJson(entry);
+      if (parsed != null) items.add(parsed);
+    }
+    return items;
+  }
+
+  static List<DetailedRevisionItem> parseJsonString(String raw) {
+    if (raw.trim().isEmpty) return const [];
+    try {
+      return parseList(jsonDecode(raw));
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static String encodeJsonString(List<DetailedRevisionItem> items) {
+    return jsonEncode(items.map((e) => e.toJson()).toList());
+  }
+}
+
 class ExtractedMomResult {
   const ExtractedMomResult({
     required this.suggestedTitle,
     required this.meetingCategory,
     required this.executiveSummary,
     required this.decisions,
+    this.detailedRevisions = const [],
     required this.actionItems,
     required this.risksAndBlockers,
     required this.parkingLot,
@@ -291,6 +401,7 @@ class ExtractedMomResult {
   final String meetingCategory;
   final String executiveSummary;
   final List<ExtractedDecision> decisions;
+  final List<DetailedRevisionItem> detailedRevisions;
   final List<ExtractedActionItem> actionItems;
   final List<String> risksAndBlockers;
   final List<String> parkingLot;
@@ -387,12 +498,18 @@ class ExtractedMomResult {
     final speakerAnalysis = SpeakerAnalysisResult.fromJson(
       jsonMap['speaker_analysis'],
     );
+    final detailedRevisions = DetailedRevisionItem.parseList(
+      jsonMap['detailed_revisions'] ??
+          jsonMap['revisions'] ??
+          jsonMap['change_details'],
+    );
 
     return ExtractedMomResult(
       suggestedTitle: title.isEmpty ? fallbackTitle : title,
       meetingCategory: category,
       executiveSummary: summary,
       decisions: decisions,
+      detailedRevisions: detailedRevisions,
       actionItems: actions,
       risksAndBlockers: readStrings(
         jsonMap['risks_and_blockers'] ?? jsonMap['risks'],
@@ -484,6 +601,21 @@ class MomJsonSchemas {
             'timestamp_hint': {'type': 'string'},
           },
           'required': ['content'],
+        },
+      },
+      'detailed_revisions': {
+        'type': 'array',
+        'items': {
+          'type': 'object',
+          'properties': {
+            'topic': {'type': 'string'},
+            'item_ref': {'type': 'string'},
+            'before_state': {'type': 'string'},
+            'after_state': {'type': 'string'},
+            'notes': {'type': 'string'},
+            'pic_name': {'type': 'string'},
+          },
+          'required': ['topic', 'after_state'],
         },
       },
       'action_items': {

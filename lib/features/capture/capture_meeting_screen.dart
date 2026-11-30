@@ -570,6 +570,9 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
             : extracted.suggestedTitle,
         templateType: _templateType,
         executiveSummary: extracted.executiveSummary,
+        detailedRevisionsJson: DetailedRevisionItem.encodeJsonString(
+          extracted.detailedRevisions,
+        ),
         risks: extracted.risksAndBlockers,
         parkingLot: extracted.parkingLot,
         transcriptClean: extracted.transcriptClean,

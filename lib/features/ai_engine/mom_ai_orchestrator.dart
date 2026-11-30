@@ -120,6 +120,8 @@ class MomAiOrchestrator {
     List<MeetingMediaTableData> audioMedia = const [],
     List<MeetingMediaTableData> imageMedia = const [],
     String manualNotes = '',
+    String regenerationInstruction = '',
+    String previousMomContext = '',
     void Function(String stepMessage)? onProgress,
   }) async {
     final config = await loadConfig();
@@ -134,8 +136,8 @@ class MomAiOrchestrator {
       selectedParticipantIds: selectedParticipantIds,
     );
 
-    final systemPrompt = _buildMomSystemInstruction(templateType);
-    final textPrompt = _buildMomUserPrompt(
+    final systemPrompt = buildMomSystemInstruction(templateType);
+    final textPrompt = buildMomUserPrompt(
       heldAt: heldAt,
       initialTitle: initialTitle,
       templateType: templateType,
@@ -144,6 +146,8 @@ class MomAiOrchestrator {
       voiceRefNames: voiceRefs.map((v) => v.person.name).toList(),
       bookmarks: bookmarks,
       manualNotes: manualNotes,
+      regenerationInstruction: regenerationInstruction,
+      previousMomContext: previousMomContext,
     );
 
     if (config.provider == AiProviderType.gemini) {
@@ -264,15 +268,22 @@ class MomAiOrchestrator {
         });
       }
 
-      for (final media in audioMedia) {
+      for (var i = 0; i < audioMedia.length; i++) {
+        final media = audioMedia[i];
         final file = File(media.localPath);
         if (!await file.exists()) continue;
         final size = await file.length();
         final mime = media.mimeType.isEmpty ? 'audio/m4a' : media.mimeType;
+        final audioLabel = media.caption.trim().isNotEmpty
+            ? '=== AUDIO #${i + 1}: ${media.caption.trim()} ==='
+            : (i == 0
+                ? '=== AUDIO #1: REKAMAN UTAMA RAPAT ==='
+                : '=== AUDIO #${i + 1}: REKAMAN / VOICE NOTE TAMBAHAN ===');
+        inputParts.add({'type': 'text', 'text': audioLabel});
 
         if (size > GeminiMomClient.inlineAudioLimitBytes) {
           onProgress?.call(
-            'Mengunggah rekaman audio (${AppFormatters.fileSize(size)}) ke Gemini Files API...',
+            'Mengunggah rekaman audio #${i + 1} (${AppFormatters.fileSize(size)}) ke Gemini Files API...',
           );
           final uploaded = await _gemini.uploadFile(
             apiKey: config.geminiApiKey,
@@ -289,7 +300,7 @@ class MomAiOrchestrator {
             'mime_type': uploaded.mimeType,
           });
         } else {
-          onProgress?.call('Menyiapkan audio untuk analisa suara & MOM...');
+          onProgress?.call('Menyiapkan audio #${i + 1} untuk analisa detail & MOM...');
           final bytes = await file.readAsBytes();
           inputParts.add({
             'type': 'audio',
@@ -299,10 +310,17 @@ class MomAiOrchestrator {
         }
       }
 
-      for (final media in imageMedia) {
+      for (var i = 0; i < imageMedia.length; i++) {
+        final media = imageMedia[i];
         final file = File(media.localPath);
         if (!await file.exists()) continue;
         final bytes = await file.readAsBytes();
+        if (media.caption.trim().isNotEmpty) {
+          inputParts.add({
+            'type': 'text',
+            'text': '=== FOTO LAMPIRAN #${i + 1}: ${media.caption.trim()} ===',
+          });
+        }
         inputParts.add({
           'type': 'image',
           'data': base64Encode(bytes),
@@ -311,7 +329,7 @@ class MomAiOrchestrator {
       }
 
       onProgress?.call(
-        'AI sedang mengenali suara peserta & menyusun MOM + Action Items...',
+        'AI sedang menganalisa detail revisi, suara peserta & menyusun MOM...',
       );
       final raw = await _gemini.createInteraction(
         apiKey: config.geminiApiKey,
@@ -319,7 +337,7 @@ class MomAiOrchestrator {
         input: inputParts,
         systemInstruction: systemPrompt,
         jsonSchema: MomJsonSchemas.momExtractionSchema,
-        maxOutputTokens: 10240,
+        maxOutputTokens: 14000,
       );
 
       return ExtractedMomResult.parseFromModelText(
@@ -359,17 +377,37 @@ class MomAiOrchestrator {
       ));
     }
 
-    Future<ExtractedMomResult> runDirectAudio(File audioFile) async {
-      onProgress?.call('Mengirim audio langsung ke model 9Router (${config.nineRouterModel})...');
-      final ext = audioFile.path.split('.').last.toLowerCase();
-      final fmt = switch (ext) {
-        'mp3' => 'mp3',
-        'wav' => 'wav',
-        'aac' => 'aac',
-        'ogg' => 'ogg',
-        'flac' => 'flac',
-        _ => 'm4a',
-      };
+    Future<ExtractedMomResult> runDirectAudio(
+      List<MeetingMediaTableData> validAudios,
+    ) async {
+      onProgress?.call(
+        'Mengirim ${validAudios.length} audio langsung ke model 9Router (${config.nineRouterModel})...',
+      );
+      final attachments =
+          <({Uint8List bytes, String format, String label})>[];
+      for (var i = 0; i < validAudios.length; i++) {
+        final media = validAudios[i];
+        final audioFile = File(media.localPath);
+        final ext = audioFile.path.split('.').last.toLowerCase();
+        final fmt = switch (ext) {
+          'mp3' => 'mp3',
+          'wav' => 'wav',
+          'aac' => 'aac',
+          'ogg' => 'ogg',
+          'flac' => 'flac',
+          _ => 'm4a',
+        };
+        final label = media.caption.trim().isNotEmpty
+            ? 'Audio #${i + 1} (${media.caption.trim()}):'
+            : (i == 0
+                ? 'Audio #1 (Rekaman Utama Rapat):'
+                : 'Audio #${i + 1} (Voice Note Tambahan):');
+        attachments.add((
+          bytes: await audioFile.readAsBytes(),
+          format: fmt,
+          label: label,
+        ));
+      }
       final raw = await _nineRouter.createChatCompletion(
         baseUrl: config.nineRouterBaseUrl,
         apiKey: config.nineRouterApiKey,
@@ -377,9 +415,9 @@ class MomAiOrchestrator {
         userText: textPrompt,
         systemInstruction: systemPrompt,
         images: images,
-        audioAttachment: (bytes: await audioFile.readAsBytes(), format: fmt),
+        audioAttachments: attachments,
         jsonSchema: MomJsonSchemas.momExtractionSchema,
-        maxTokens: 6000,
+        maxTokens: 8192,
       );
       return ExtractedMomResult.parseFromModelText(
         raw,
@@ -388,12 +426,14 @@ class MomAiOrchestrator {
       );
     }
 
-    Future<ExtractedMomResult> runWhisperThenLlm() async {
+    Future<ExtractedMomResult> runWhisperThenLlm(
+      List<MeetingMediaTableData> validAudios,
+    ) async {
       onProgress?.call('Mentranskripsi audio lewat endpoint STT 9Router...');
       final transcriptBuffer = StringBuffer();
-      for (final media in audioMedia) {
+      for (var i = 0; i < validAudios.length; i++) {
+        final media = validAudios[i];
         final f = File(media.localPath);
-        if (!await f.exists()) continue;
         final text = await _nineRouter.transcribeAudio(
           baseUrl: config.nineRouterBaseUrl,
           apiKey: config.nineRouterApiKey,
@@ -402,14 +442,21 @@ class MomAiOrchestrator {
           mimeType: media.mimeType.isEmpty ? 'audio/mp4' : media.mimeType,
         );
         if (text.isNotEmpty) {
+          final label = media.caption.trim().isNotEmpty
+              ? '[Audio #${i + 1} — ${media.caption.trim()}]'
+              : (i == 0
+                  ? '[Audio #1 — Rekaman Utama Rapat]'
+                  : '[Audio #${i + 1} — Voice Note Tambahan]');
+          transcriptBuffer.writeln(label);
           transcriptBuffer.writeln(text);
+          transcriptBuffer.writeln();
         }
       }
       final effectivePrompt = transcriptBuffer.isNotEmpty
           ? '$textPrompt\n\n=== TRANSKRIP AUDIO RAPAT ===\n${transcriptBuffer.toString().trim()}'
           : textPrompt;
 
-      onProgress?.call('AI 9Router sedang menyusun MOM & Action Items...');
+      onProgress?.call('AI 9Router sedang menyusun MOM & rincian revisi...');
       final raw = await _nineRouter.createChatCompletion(
         baseUrl: config.nineRouterBaseUrl,
         apiKey: config.nineRouterApiKey,
@@ -418,7 +465,7 @@ class MomAiOrchestrator {
         systemInstruction: systemPrompt,
         images: images,
         jsonSchema: MomJsonSchemas.momExtractionSchema,
-        maxTokens: 6000,
+        maxTokens: 8192,
       );
       return ExtractedMomResult.parseFromModelText(
         raw,
@@ -427,8 +474,15 @@ class MomAiOrchestrator {
       );
     }
 
+    final validAudios = <MeetingMediaTableData>[];
+    for (final media in audioMedia) {
+      if (await File(media.localPath).exists()) {
+        validAudios.add(media);
+      }
+    }
+
     // No audio attached (photos or text notes only)
-    if (audioMedia.isEmpty) {
+    if (validAudios.isEmpty) {
       onProgress?.call('AI 9Router sedang menyusun MOM & Action Items...');
       final raw = await _nineRouter.createChatCompletion(
         baseUrl: config.nineRouterBaseUrl,
@@ -438,7 +492,7 @@ class MomAiOrchestrator {
         systemInstruction: systemPrompt,
         images: images,
         jsonSchema: MomJsonSchemas.momExtractionSchema,
-        maxTokens: 6000,
+        maxTokens: 8192,
       );
       return ExtractedMomResult.parseFromModelText(
         raw,
@@ -447,17 +501,12 @@ class MomAiOrchestrator {
       );
     }
 
-    final firstAudio = File(audioMedia.first.localPath);
-    if (!await firstAudio.exists()) {
-      throw const AiException('File rekaman audio lokal tidak ditemukan.');
-    }
-
     if (config.nineRouterAudioMode == NineRouterAudioMode.directAudio) {
-      return runDirectAudio(firstAudio);
+      return runDirectAudio(validAudios);
     }
 
     if (config.nineRouterAudioMode == NineRouterAudioMode.whisperThenLlm) {
-      return runWhisperThenLlm();
+      return runWhisperThenLlm(validAudios);
     }
 
     // AUTO mode (default): try direct `input_audio` on user's chosen model first
@@ -465,13 +514,13 @@ class MomAiOrchestrator {
     // If rejected, fall back to `/v1/audio/transcriptions` -> LLM, and if Gemini API Key
     // is also configured as backup, inform clearly!
     try {
-      return await runDirectAudio(firstAudio);
+      return await runDirectAudio(validAudios);
     } on AiException catch (directErr) {
       onProgress?.call(
         'Model chat menolak input_audio, mencoba transkripsi STT 9Router...',
       );
       try {
-        return await runWhisperThenLlm();
+        return await runWhisperThenLlm(validAudios);
       } on AiException catch (sttErr) {
         // Optional seamless backup: if user also saved a Gemini API Key, use it for audio!
         if (config.geminiApiKey.trim().isNotEmpty) {
@@ -715,6 +764,17 @@ ${lines.toString()}
           contextBuf.writeln('- ${d.content}');
         }
       }
+      final revisions = DetailedRevisionItem.parseJsonString(
+        b.meeting.detailedRevisionsJson,
+      );
+      if (revisions.isNotEmpty) {
+        contextBuf.writeln('Rincian Revisi & Perubahan:');
+        for (final r in revisions) {
+          final before =
+              r.beforeState.isNotEmpty ? ' (Sebelum: ${r.beforeState})' : '';
+          contextBuf.writeln('- ${r.displayHeader}$before -> ${r.afterState}');
+        }
+      }
       if (b.actions.isNotEmpty) {
         contextBuf.writeln('Action Items:');
         for (final a in b.actions) {
@@ -765,37 +825,56 @@ ${contextBuf.toString()}
     );
   }
 
-  String _buildMomSystemInstruction(String templateType) {
+  static String buildMomSystemInstruction(String templateType) {
     final styleFocus = templateType == 'BOD'
         ? '''Gaya Template: RAPAT BOD (DIREKSI).
 - Ringkasan eksekutif sangat padat, strategis, menyorot angka, keputusan, dan arahan BOD.
-- Pisahkan jelas antara Keputusan Final (hal yang sudah disetujui BOD) vs Action Item (tugas pelaksanaannya).'''
+- Pisahkan jelas antara Keputusan Final (hal yang sudah disetujui BOD), Rincian Revisi/Perubahan (detail spesifikasi perubahan item per item), dan Action Item (tugas pelaksanaannya).'''
         : '''Gaya Template: KOORDINASI ANTAR-MANAGER (CROSS-DEPARTMENT).
-- Soroti kesepakatan operasional antar-departemen, ketergantungan/handover, dan PIC tunggal untuk setiap tugas.
+- Soroti kesepakatan operasional antar-departemen, ketergantungan/handover, rincian revisi operasional item per item, dan PIC tunggal untuk setiap tugas.
 - Catat isu lintas tim yang belum tuntas ke dalam risks_and_blockers atau parking_lot.''';
 
     return '''
-Anda adalah Chief-of-Staff & Notulis Eksekutif profesional di perusahaan Indonesia yang sangat ahli menyusun Minutes of Meeting (MOM) dari rekaman audio rapat (Bahasa Indonesia, Inggris, maupun campuran keduanya), voice debrief, atau foto papan tulis/catatan.
+Anda adalah Chief-of-Staff & Notulis Eksekutif profesional di perusahaan Indonesia yang sangat teliti dan presisi dalam menyusun Minutes of Meeting (MOM) dari rekaman audio rapat (Bahasa Indonesia, Inggris, maupun campuran keduanya), voice debrief, voice note tambahan, atau foto papan tulis/dokumen/form.
 
 $styleFocus
 
+ATURAN KETAT GRANULARITAS & DETAIL REVISI (WAJIB DIPATUHI — DILARANG TERLALU RINGKAS!):
+1. JANGAN PERNAH menggeneralisasi atau merangkum poin revisi secara dangkal jika peserta menyebutkan rincian spesifik!
+   - Contoh SALAH (terlalu umum): "Perbaikan Google Form" atau "Revisi SOP".
+   - Contoh BENAR (granular & dapat langsung dieksekusi):
+     • topic: "Google Form", item_ref: "Soal No. 1", before_state: "Format pertanyaan lama / isian biasa", after_state: "Diedit menjadi soal skala rating 1 s/d 10"
+     • topic: "Google Form", item_ref: "Soal No. 2", before_state: "Menanyakan seluruh poin", after_state: "Dibuat hanya menanyakan terkait hal yang belum lengkap saja"
+2. WAJIB pecah SETIAP butir revisi, koreksi, penambahan/penghapusan kolom, perubahan nomor soal/pasal/halaman, perubahan formulir, UI/UX, aturan, nominal, target, rentang skala (mis. 1 s/d 10), atau perubahan "dari X menjadi Y" ke dalam array `detailed_revisions` (1 objek per item/nomor yang direvisi!).
+   - `topic`: Nama objek/dokumen/form/fitur/SOP yang direvisi (mis. "Google Form", "SOP QC", "RAB Server").
+   - `item_ref`: Nomor/bagian spesifik (mis. "Soal No. 1", "Soal No. 2", "Halaman 4", "Kolom Status", "Pasal 5").
+   - `before_state`: Kondisi/isi sebelumnya jika disebutkan (kosongkan `""` jika merupakan poin baru atau tidak disebut).
+   - `after_state`: Perubahan menjadi apa / ketentuan final yang diminta secara lengkap dan persis.
+   - `notes`: Alasan perubahan, syarat, atau pengecualian jika ada.
+   - `pic_name`: PIC pelaksana revisi jika disebutkan.
+3. Selain di `detailed_revisions`, pertahankan juga detail konkret tersebut di:
+   - `action_items[].detail`: WAJIB tuliskan rincian spesifik butir apa saja yang harus dikerjakan/diubah (mis. "1) Soal no.1 ubah jadi rating 1-10; 2) Soal no.2 fokus pada hal yang belum lengkap"), JANGAN dibiarkan kosong bila pembicaraan memuat detail!
+   - `key_decisions`: Sertakan ketentuan, angka, rentang, atau syarat konkret yang disepakati.
+   - `speaker_analysis.speakers[].key_points`: Catat usulan/koreksi spesifik yang disampaikan tiap pembicara.
+
 Aturan Ketat Ekstraksi & Pengenalan Suara Peserta (Speaker Diarization):
-1. ANALISA SUARA PESERTA (`speaker_analysis`):
-   - Dengarkan perbedaan warna suara, nada, gender, intonasi, dan pola bicara di audio rapat untuk menghitung jumlah peserta unik (`estimated_participant_count`).
+4. ANALISA SUARA PESERTA (`speaker_analysis`):
+   - Dengarkan perbedaan warna suara, nada, gender, intonasi, dan pola bicara di audio rapat utama untuk menghitung jumlah peserta unik (`estimated_participant_count`).
    - Jika diberikan **Referensi Profil Suara Peserta**, cocokkan karakter suara pembicara di rapat utama dengan referensi tersebut (`match_confidence: "HIGH"` jika sangat cocok dari suara atau penyebutan nama jelas, `"MEDIUM"` jika diduga dari konteks/jabatan, `"LOW"` jika belum teridentifikasi).
    - Untuk pembicara yang tidak teridentifikasi namanya, beri label konsisten `"Pembicara 1"`, `"Pembicara 2"`, dst. dan jelaskan singkat karakter suaranya di `voice_characteristics` (mis. "Suara pria, membahas logistik gudang") agar Manager mudah memberi nama nanti.
    - Hitung estimasi persentase porsi bicara tiap peserta (`estimated_talk_share_percent`, total mendekati 100%).
    - Rangkum poin-poin pembahasan utama (`key_points`) dan sikap/komitmen (`stances_or_commitments`) masing-masing peserta secara objektif.
    - Pada `transcript_clean`, format kronologis percakapan dengan label nama/pembicara (mis. `[00:03:12] Budi Santoso (IT): ...`).
-2. Setiap Action Item WAJIB konkret (dimulai kata kerja aksi, mis. "Finalisasi revisi RAB...", "Kirim laporan SLA...").
-3. Cocokkan nama PIC ke daftar Direktori Peserta yang diberikan bila cocok atau mirip (termasuk panggilan Pak/Bu/Mas/Mbak, alias, atau hasil pengenalan suara). Jika tugas adalah tanggung jawab pengguna ("Saya"), set `is_my_task: true`.
-4. Konversikan tenggat waktu relatif ("Jumat depan", "akhir bulan", "H+3", "lusa", "besok") menjadi tanggal ISO pasti `YYYY-MM-DD` berdasarkan tanggal rapat yang diberikan. Jika benar-benar tidak disebut, isi string kosong `""`.
-5. Jangan mengarang fakta, angka, jumlah pembicara, atau tenggat yang tidak ada di input.
-6. Gunakan Bahasa Indonesia bisnis yang rapi, bersih, dan siap dibagikan ke BOD dan sesama Manager.
+5. Setiap Action Item WAJIB konkret (dimulai kata kerja aksi, mis. "Revisi Google Form Evaluasi...", "Finalisasi RAB...").
+6. Cocokkan nama PIC ke daftar Direktori Peserta yang diberikan bila cocok atau mirip (termasuk panggilan Pak/Bu/Mas/Mbak, alias, atau hasil pengenalan suara). Jika tugas adalah tanggung jawab pengguna ("Saya"), set `is_my_task: true`.
+7. Konversikan tenggat waktu relatif ("Jumat depan", "akhir bulan", "H+3", "lusa", "besok") menjadi tanggal ISO pasti `YYYY-MM-DD` berdasarkan tanggal rapat yang diberikan. Jika benar-benar tidak disebut, isi string kosong `""`.
+8. Bila terdapat **Instruksi Regenerate / Catatan / Foto / Voice Note Tambahan dari Manager**, ikuti instruksi tersebut sebagai PRIORITAS TINGGI dan gabungkan semua detail baru dengan informasi rapat yang sudah ada tanpa menghilangkan poin valid sebelumnya.
+9. Jangan mengarang fakta, angka, jumlah pembicara, atau tenggat yang tidak ada di input.
+10. Gunakan Bahasa Indonesia bisnis yang rapi, bersih, presisi, dan siap dibagikan ke BOD dan sesama Manager.
 ''';
   }
 
-  String _buildMomUserPrompt({
+  static String buildMomUserPrompt({
     required DateTime heldAt,
     required String initialTitle,
     required String templateType,
@@ -804,6 +883,8 @@ Aturan Ketat Ekstraksi & Pengenalan Suara Peserta (Speaker Diarization):
     List<String> voiceRefNames = const [],
     required List<MeetingBookmarksTableData> bookmarks,
     required String manualNotes,
+    String regenerationInstruction = '',
+    String previousMomContext = '',
   }) {
     final buf = StringBuffer();
     buf.writeln('=== METADATA RAPAT ===');
@@ -842,12 +923,26 @@ Aturan Ketat Ekstraksi & Pengenalan Suara Peserta (Speaker Diarization):
     }
 
     if (manualNotes.trim().isNotEmpty) {
-      buf.writeln('\n=== CATATAN / TEKS TAMBAHAN ===');
+      buf.writeln('\n=== CATATAN / TEKS RAPAT ===');
       buf.writeln(manualNotes.trim());
     }
 
+    if (previousMomContext.trim().isNotEmpty) {
+      buf.writeln(
+        '\n=== KONTEKS MOM SEBELUMNYA (Pertahankan poin valid & sempurnakan dengan detail/lampiran baru) ===',
+      );
+      buf.writeln(previousMomContext.trim());
+    }
+
+    if (regenerationInstruction.trim().isNotEmpty) {
+      buf.writeln(
+        '\n=== INSTRUKSI KHUSUS REGENERATE MOM DARI MANAGER (PRIORITAS TINGGI) ===',
+      );
+      buf.writeln(regenerationInstruction.trim());
+    }
+
     buf.writeln(
-      '\nAnalisa seluruh input (audio, foto, dan catatan di atas) lalu hasilkan JSON MOM terstruktur sesuai skema.',
+      '\nAnalisa SELURUH input (semua audio, foto whiteboard/dokumen, catatan, dan instruksi di atas) lalu hasilkan JSON MOM terstruktur sesuai skema. Pastikan setiap poin revisi spesifik ("dari apa menjadi apa", nomor soal/pasal/item, rentang angka, syarat) tercatat lengkap di `detailed_revisions` dan `action_items[].detail`.',
     );
     return buf.toString();
   }

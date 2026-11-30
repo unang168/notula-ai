@@ -11,6 +11,7 @@ import 'package:notula_ai/core/theme/app_theme.dart';
 import 'package:notula_ai/features/directory/directory_screen.dart';
 import 'package:notula_ai/features/settings/ai_settings_screen.dart';
 import 'package:notula_ai/features/settings/company_letterhead_screen.dart';
+import 'package:notula_ai/features/wifi_sync/wifi_sync_screen.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -337,6 +338,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => const CompanyLetterheadScreen(),
+                      ),
+                    );
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: Icon(
+                    Icons.wifi_tethering_rounded,
+                    color: AppColors.infoAccent(context),
+                  ),
+                  title: const Text(
+                    'Sync & Bagikan Rapat via Wi-Fi Lokal',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    'Kirim/terima MOM terpilih antar pengguna NotulaAI di Wi-Fi sama (terenkripsi PIN)',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const WifiSyncScreen(),
                       ),
                     );
                   },

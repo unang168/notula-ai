@@ -1,11 +1,18 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notula_ai/core/database/app_database.dart';
 import 'package:notula_ai/core/notifications/action_notification_service.dart';
 import 'package:notula_ai/core/security/backup_crypto_service.dart';
 import 'package:notula_ai/core/utils/formatters.dart';
 import 'package:notula_ai/features/ai_engine/ai_models.dart';
+import 'package:notula_ai/features/ai_engine/mom_ai_orchestrator.dart';
 import 'package:notula_ai/features/ai_engine/nine_router_mom_client.dart';
 import 'package:notula_ai/features/export/mom_export_service.dart';
+import 'package:notula_ai/features/wifi_sync/wifi_sync_service.dart';
 
 void main() {
   group('ExtractedMomResult JSON parsing', () {
@@ -18,6 +25,24 @@ void main() {
   "executive_summary": "BOD menyetujui efisiensi capex server dan percepatan ekspansi cabang.",
   "key_decisions": [
     {"content": "Plafon anggaran server Rp 180 juta disetujui.", "timestamp_hint": "00:12:40"}
+  ],
+  "detailed_revisions": [
+    {
+      "topic": "Google Form Evaluasi",
+      "item_ref": "Soal No. 1",
+      "before_state": "Isian teks bebas",
+      "after_state": "Diubah menjadi soal rating skala 1 s/d 10",
+      "notes": "Mempermudah rekap skor",
+      "pic_name": "Budi Santoso"
+    },
+    {
+      "topic": "Google Form Evaluasi",
+      "item_ref": "Soal No. 2",
+      "before_state": "",
+      "after_state": "Hanya menanyakan terkait hal yang belum lengkap",
+      "notes": "",
+      "pic_name": "Budi Santoso"
+    }
   ],
   "action_items": [
     {
@@ -77,6 +102,32 @@ void main() {
       expect(parsed.speakerAnalysis!.speakers.first.displayName, 'Budi Santoso');
       expect(parsed.speakerAnalysis!.speakers.last.displayName, 'Pembicara 2');
       expect(parsed.speakerAnalysis!.speakers.last.isIdentified, isFalse);
+      expect(parsed.detailedRevisions.length, 2);
+      expect(parsed.detailedRevisions.first.displayHeader, 'Google Form Evaluasi — Soal No. 1');
+      expect(parsed.detailedRevisions.first.afterState, contains('1 s/d 10'));
+      expect(parsed.detailedRevisions.last.afterState, contains('belum lengkap'));
+    });
+
+    test('MOM prompts enforce granular revision capture and regeneration instructions', () {
+      final sys = MomAiOrchestrator.buildMomSystemInstruction('CROSS_DEPT');
+      expect(sys, contains('detailed_revisions'));
+      expect(sys, contains('1 s/d 10'));
+      expect(sys, contains('PRIORITAS TINGGI'));
+
+      final user = MomAiOrchestrator.buildMomUserPrompt(
+        heldAt: DateTime(2026, 11, 30),
+        initialTitle: 'Review Google Form',
+        templateType: 'CROSS_DEPT',
+        captureMode: 'LIVE',
+        directoryPeople: const [],
+        bookmarks: const [],
+        manualNotes: '',
+        regenerationInstruction: 'Detailkan soal no.1 dan no.2 dari apa menjadi apa',
+        previousMomContext: 'Ringkasan sebelumnya: Perbaikan Google Form',
+      );
+      expect(user, contains('INSTRUKSI KHUSUS REGENERATE MOM'));
+      expect(user, contains('Detailkan soal no.1 dan no.2'));
+      expect(user, contains('KONTEKS MOM SEBELUMNYA'));
     });
   });
 
@@ -92,6 +143,7 @@ void main() {
         captureMode: 'LIVE',
         templateType: 'BOD',
         executiveSummary: '',
+        detailedRevisionsJson: '[]',
         risksJson: '[]',
         parkingLotJson: '[]',
         internalNotes: '',
@@ -176,6 +228,8 @@ void main() {
         captureMode: 'DEBRIEF',
         templateType: 'BOD',
         executiveSummary: 'Ringkasan publik.',
+        detailedRevisionsJson:
+            '[{"topic":"Google Form","item_ref":"Soal No. 1","before_state":"Isian","after_state":"Rating 1 s/d 10","notes":"","pic_name":"Andi","is_private":false},{"topic":"Gaji","item_ref":"Internal","before_state":"A","after_state":"REVISI PRIVAT JANGAN SHARE","notes":"","pic_name":"","is_private":true}]',
         risksJson: '[]',
         parkingLotJson: '[]',
         internalNotes: 'RAHASIA PRIBADI MANAGER',
@@ -256,9 +310,12 @@ void main() {
       final waText = MomExportService.formatForWhatsApp(bundle);
       expect(waText, contains('Keputusan publik disetujui'));
       expect(waText, contains('Tugas publik'));
+      expect(waText, contains('Google Form — Soal No. 1'));
+      expect(waText, contains('Rating 1 s/d 10'));
       expect(waText, contains('2 orang'));
       expect(waText, contains('Fokus percepatan gudang'));
       expect(waText, isNot(contains('KEPUTUSAN PRIVAT')));
+      expect(waText, isNot(contains('REVISI PRIVAT')));
       expect(waText, isNot(contains('TUGAS PRIVAT')));
       expect(waText, isNot(contains('RAHASIA PRIBADI')));
 
@@ -321,6 +378,218 @@ data: [DONE]
         ),
         throwsA(anything),
       );
+    });
+
+    test('AES-256-GCM binary media encryption round-trips cleanly and rejects wrong PIN', () async {
+      final rawBytes = Uint8List.fromList(List<int>.generate(4096, (i) => i % 251));
+      final enc = await BackupCryptoService.encryptBytes(
+        data: rawBytes,
+        password: '482917',
+      );
+      final dec = await BackupCryptoService.decryptBytes(
+        encryptedBytes: enc,
+        password: '482917',
+      );
+      expect(dec, rawBytes);
+      expect(
+        () => BackupCryptoService.decryptBytes(
+          encryptedBytes: enc,
+          password: '000000',
+        ),
+        throwsA(anything),
+      );
+    });
+  });
+
+  group('Same-Wi-Fi LAN Encrypted Sync', () {
+    test('parses manual IP:Port and computes subnet broadcast targets', () {
+      final parsed = WifiNetworkHelper.parseManualAddress('192.168.1.25:45832');
+      expect(parsed?.host, '192.168.1.25');
+      expect(parsed?.port, 45832);
+      final defaultPort = WifiNetworkHelper.parseManualAddress('10.0.0.12');
+      expect(defaultPort?.host, '10.0.0.12');
+      expect(defaultPort?.port, WifiNetworkHelper.defaultHttpPort);
+      expect(WifiNetworkHelper.parseManualAddress('192.168.1.25:99999'), isNull);
+
+      final targets = WifiNetworkHelper.computeBroadcastTargets(['192.168.88.14']);
+      expect(targets.map((e) => e.address), containsAll(['255.255.255.255', '192.168.88.255']));
+    });
+
+    test('end-to-end encrypted loopback sync transfers selected meeting, revisions & photo while stripping private items', () async {
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final senderDb = AppDatabase(NativeDatabase.memory());
+      final receiverDb = AppDatabase(NativeDatabase.memory());
+      final tmpDir = await Directory.systemTemp.createTemp('notula_wifi_sync_test_');
+      final receiverMediaDir = Directory('${tmpDir.path}/receiver_media');
+      await receiverMediaDir.create(recursive: true);
+
+      WifiSyncHostServer? host;
+      final client = WifiSyncClient();
+      try {
+        // Seed sender meeting with public + private items + detailed revisions + photo
+        final picId = await senderDb.upsertPerson(
+          name: 'Budi Santoso',
+          role: 'MANAGER',
+          department: 'IT',
+          phoneWa: '0812000111',
+        );
+        final meetingId = await senderDb.createMeeting(
+          title: 'Review Google Form Evaluasi',
+          templateType: 'CROSS_DEPT',
+          status: 'FINAL',
+        );
+        await senderDb.setMeetingParticipants(meetingId, [picId]);
+        await senderDb.updateMeetingHeader(
+          meetingId: meetingId,
+          executiveSummary: 'Revisi Google Form disepakati.',
+          detailedRevisionsJson: DetailedRevisionItem.encodeJsonString([
+            const DetailedRevisionItem(
+              topic: 'Google Form',
+              itemRef: 'Soal No. 1',
+              beforeState: 'Isian teks',
+              afterState: 'Rating 1 s/d 10',
+              picName: 'Budi Santoso',
+            ),
+            const DetailedRevisionItem(
+              topic: 'Internal',
+              itemRef: 'Privat',
+              afterState: 'RAHASIA REVISI',
+              isPrivate: true,
+            ),
+          ]),
+          internalNotes: 'CATATAN PRIBADI PENGIRIM',
+        );
+        await senderDb.upsertDecision(
+          meetingId: meetingId,
+          content: 'Publikasi form paling lambat Jumat',
+          isPrivate: false,
+        );
+        await senderDb.upsertDecision(
+          meetingId: meetingId,
+          content: 'KEPUTUSAN RAHASIA',
+          isPrivate: true,
+        );
+        await senderDb.upsertActionItem(
+          meetingId: meetingId,
+          picPersonId: picId,
+          picFallbackName: 'Budi Santoso',
+          department: 'IT',
+          title: 'Update Google Form soal no.1 & no.2',
+          detail: 'No.1 jadi rating 1-10, No.2 hanya hal belum lengkap',
+          priority: 'HIGH',
+          isPrivate: false,
+        );
+        await senderDb.upsertActionItem(
+          meetingId: meetingId,
+          picFallbackName: 'Saya',
+          title: 'ACTION RAHASIA',
+          isPrivate: true,
+        );
+
+        final photoFile = File('${tmpDir.path}/whiteboard.jpg');
+        final photoBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4, 5, 6]);
+        await photoFile.writeAsBytes(photoBytes, flush: true);
+        await senderDb.addMeetingMedia(
+          meetingId: meetingId,
+          mediaType: 'IMAGE',
+          localPath: photoFile.path,
+          caption: 'Foto Whiteboard Form',
+          sizeBytes: photoBytes.length,
+          mimeType: 'image/jpeg',
+        );
+
+        // Start loopback host server with known PIN
+        host = WifiSyncHostServer(
+          db: senderDb,
+          senderName: 'Erwin',
+          companyName: 'PT Maju',
+          sharedMeetingIds: [meetingId],
+          includePrivateItems: false,
+          includePhotos: true,
+          includeAudios: false,
+          pin: '654321',
+          enableUdpDiscovery: false,
+        );
+        await host.start(
+          bindAddress: InternetAddress.loopbackIPv4,
+          preferredPort: 0,
+        );
+
+        // 1. Ping host
+        final peer = await client.pingHost(host: '127.0.0.1', port: host.port);
+        expect(peer.senderName, 'Erwin');
+        expect(peer.meetingCount, 1);
+
+        // 2. Wrong PIN rejected with 401
+        await expectLater(
+          client.fetchManifest(peer: peer, pin: '111111'),
+          throwsA(
+            isA<WifiSyncException>().having((e) => e.statusCode, 'statusCode', 401),
+          ),
+        );
+
+        // 3. Correct PIN returns encrypted manifest
+        final manifest = await client.fetchManifest(
+          peer: peer,
+          pin: '654321',
+          receiverName: 'Sari',
+        );
+        expect(manifest.meetings.length, 1);
+        expect(manifest.meetings.first.title, 'Review Google Form Evaluasi');
+        expect(manifest.meetings.first.revisionCount, 1);
+        expect(manifest.meetings.first.imageCount, 1);
+
+        // 4. Pull & import into receiver DB
+        final summary = await client.pullAndImportMeetings(
+          peer: peer,
+          pin: '654321',
+          selectedMeetingIds: [meetingId],
+          db: receiverDb,
+          includePhotos: true,
+          includeAudios: false,
+          mediaTargetDir: receiverMediaDir,
+        );
+        expect(summary.importedCount, 1);
+        expect(summary.updatedCount, 0);
+        expect(summary.mediaSavedCount, 1);
+
+        final synced = await receiverDb.getMeetingDetail(meetingId);
+        expect(synced, isNotNull);
+        expect(synced!.meeting.internalNotes, isEmpty);
+        expect(synced.decisions.length, 1);
+        expect(synced.decisions.first.content, 'Publikasi form paling lambat Jumat');
+        expect(synced.actions.length, 1);
+        expect(synced.actions.first.action.detail, contains('rating 1-10'));
+        final syncedRevs = DetailedRevisionItem.parseJsonString(
+          synced.meeting.detailedRevisionsJson,
+        );
+        expect(syncedRevs.length, 1);
+        expect(syncedRevs.first.afterState, 'Rating 1 s/d 10');
+        expect(synced.media.length, 1);
+        expect(await File(synced.media.first.localPath).readAsBytes(), photoBytes);
+
+        // 5. Re-sync same meeting with updateExisting updates cleanly (no duplicates!)
+        final resync = await client.pullAndImportMeetings(
+          peer: peer,
+          pin: '654321',
+          selectedMeetingIds: [meetingId],
+          db: receiverDb,
+          conflictMode: WifiSyncConflictMode.updateExisting,
+          mediaTargetDir: receiverMediaDir,
+        );
+        expect(resync.importedCount, 0);
+        expect(resync.updatedCount, 1);
+        final allReceiverMeetings = await receiverDb.getMeetingsWithSummary();
+        expect(allReceiverMeetings.length, 1);
+      } finally {
+        client.close();
+        await host?.dispose();
+        await senderDb.close();
+        await receiverDb.close();
+        if (await tmpDir.exists()) {
+          await tmpDir.delete(recursive: true);
+        }
+      }
     });
   });
 }

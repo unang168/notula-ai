@@ -7,6 +7,7 @@ import 'package:notula_ai/core/utils/formatters.dart';
 import 'package:notula_ai/features/meetings/ai_memory_qa_screen.dart';
 import 'package:notula_ai/features/meetings/meeting_detail_screen.dart';
 import 'package:notula_ai/features/meetings/pre_meeting_brief_sheet.dart';
+import 'package:notula_ai/features/wifi_sync/wifi_sync_screen.dart';
 
 class MeetingsListScreen extends ConsumerStatefulWidget {
   const MeetingsListScreen({super.key});
@@ -108,6 +109,17 @@ class _MeetingsListScreenState extends ConsumerState<MeetingsListScreen> {
       appBar: AppBar(
         title: const Text('Arsip Rapat & MOM'),
         actions: [
+          IconButton(
+            tooltip: 'Sync Rapat via Wi-Fi Lokal',
+            icon: const Icon(Icons.wifi_tethering_rounded),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const WifiSyncScreen(),
+                ),
+              );
+            },
+          ),
           IconButton(
             tooltip: 'Tambah Seri Rapat',
             icon: const Icon(Icons.create_new_folder_outlined),
@@ -254,6 +266,7 @@ class _MeetingsListScreenState extends ConsumerState<MeetingsListScreen> {
                       item.meeting.title,
                       item.meeting.momCode,
                       item.meeting.executiveSummary,
+                      item.meeting.detailedRevisionsJson,
                       item.meeting.transcriptText,
                       item.series?.name ?? '',
                     ].join(' ').toLowerCase();

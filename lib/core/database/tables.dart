@@ -51,6 +51,7 @@ class MeetingsTable extends Table {
   TextColumn get captureMode => text().withDefault(const Constant('LIVE'))();
   TextColumn get templateType => text().withDefault(const Constant('CROSS_DEPT'))();
   TextColumn get executiveSummary => text().withDefault(const Constant(''))();
+  TextColumn get detailedRevisionsJson => text().withDefault(const Constant('[]'))();
   TextColumn get risksJson => text().withDefault(const Constant('[]'))();
   TextColumn get parkingLotJson => text().withDefault(const Constant('[]'))();
   TextColumn get internalNotes => text().withDefault(const Constant(''))();
