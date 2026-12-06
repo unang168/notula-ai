@@ -10,6 +10,7 @@ import 'package:notula_ai/core/providers/app_providers.dart';
 import 'package:notula_ai/core/theme/app_theme.dart';
 import 'package:notula_ai/core/utils/formatters.dart';
 import 'package:notula_ai/features/ai_engine/ai_models.dart';
+import 'package:notula_ai/features/ai_engine/mom_background_service.dart';
 import 'package:notula_ai/features/meetings/meeting_detail_screen.dart';
 import 'package:notula_ai/features/settings/ai_settings_screen.dart';
 
@@ -482,6 +483,7 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
     final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
     lockNotifier.acquire();
     try {
+      await MomBackgroundService.acquire();
       final db = ref.read(databaseProvider);
       final meetingId = await _ensureDraftMeeting(status: 'PROCESSING');
       await _persistSessionMediaAndBookmarks(meetingId);
@@ -640,6 +642,7 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
       );
     } finally {
       lockNotifier.release();
+      await MomBackgroundService.release();
     }
   }
 

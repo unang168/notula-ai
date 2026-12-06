@@ -143,6 +143,10 @@ class NineRouterMomClient {
         const [],
     Map<String, dynamic>? jsonSchema,
     int? maxTokens,
+    String? reasoningEffort,
+    Duration? receiveTimeout,
+    CancelToken? cancelToken,
+    void Function(String partialText)? onPartialText,
   }) async {
     final base = normalizeBaseUrl(baseUrl);
     if (base.isEmpty) {
@@ -220,12 +224,17 @@ class NineRouterMomClient {
     Future<String> send({
       required bool withJsonFormat,
       required bool useStream,
+      required bool withReasoningEffort,
     }) async {
       final body = <String, dynamic>{
         'model': trimmedModel,
         'messages': messages,
         'stream': useStream,
         if (withJsonFormat) 'response_format': {'type': 'json_object'},
+        if (withReasoningEffort &&
+            reasoningEffort != null &&
+            reasoningEffort.trim().isNotEmpty)
+          'reasoning_effort': reasoningEffort.trim(),
         'max_tokens': ?maxTokens,
       };
 
@@ -233,20 +242,24 @@ class NineRouterMomClient {
         final resp = await _dio.post<ResponseBody>(
           '$base/chat/completions',
           data: jsonEncode(body),
+          cancelToken: cancelToken,
           options: Options(
             headers: {
               ...headers,
               'Accept': 'text/event-stream, application/json',
             },
             responseType: ResponseType.stream,
+            receiveTimeout: receiveTimeout,
           ),
         );
         final bodyStream = resp.data;
         if (bodyStream == null) {
           throw const AiException('9Router tidak mengembalikan aliran respons.');
         }
-        final rawText = await _readStreamAsString(bodyStream.stream);
-        final text = extractFromStreamOrJson(rawText);
+        final text = await _readStreamIncrementally(
+          bodyStream.stream,
+          onPartialText: onPartialText,
+        );
         if (text == null || text.trim().isEmpty) {
           throw const AiException(
             'Model 9Router tidak mengembalikan teks jawaban.',
@@ -258,12 +271,17 @@ class NineRouterMomClient {
       final resp = await _dio.post<dynamic>(
         '$base/chat/completions',
         data: jsonEncode(body),
-        options: Options(headers: headers),
+        cancelToken: cancelToken,
+        options: Options(
+          headers: headers,
+          receiveTimeout: receiveTimeout,
+        ),
       );
       final data =
           resp.data is String ? jsonDecode(resp.data as String) : resp.data;
       final text = data is Map ? extractCompletionText(Map<String, dynamic>.from(data)) : null;
       if (text != null && text.trim().isNotEmpty) {
+        onPartialText?.call(text.trim());
         return text.trim();
       }
       throw const AiException('Model 9Router tidak mengembalikan teks jawaban.');
@@ -272,13 +290,26 @@ class NineRouterMomClient {
     // Prefer SSE streaming so reverse proxies & mobile NATs don't time out during audio/vision.
     var useJsonFormat = jsonSchema != null;
     var useStream = true;
+    var useReasoningEffort =
+        reasoningEffort != null && reasoningEffort.trim().isNotEmpty;
 
-    for (var attempt = 0; attempt < 2; attempt++) {
+    for (var attempt = 0; attempt < 3; attempt++) {
       try {
-        return await send(withJsonFormat: useJsonFormat, useStream: useStream);
+        return await send(
+          withJsonFormat: useJsonFormat,
+          useStream: useStream,
+          withReasoningEffort: useReasoningEffort,
+        );
       } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) {
+          throw const AiException('Permintaan AI dibatalkan.');
+        }
         final code = e.response?.statusCode;
-        if (code == 400 && (useJsonFormat || useStream)) {
+        if (code == 400 && (useReasoningEffort || useJsonFormat || useStream)) {
+          if (useReasoningEffort) {
+            useReasoningEffort = false;
+            continue;
+          }
           if (useJsonFormat) {
             useJsonFormat = false;
             continue;
@@ -311,16 +342,73 @@ class NineRouterMomClient {
       apiKey: apiKey,
       model: model,
       userText: 'Balas singkat tepat 2 kata: Koneksi berhasil.',
-      maxTokens: 32,
+      maxTokens: 64,
+      reasoningEffort: 'none',
+      receiveTimeout: const Duration(seconds: 25),
     );
   }
 
-  static Future<String> _readStreamAsString(Stream<Uint8List> stream) async {
-    final chunks = <int>[];
-    await for (final chunk in stream) {
-      chunks.addAll(chunk);
+  static Future<String?> _readStreamIncrementally(
+    Stream<Uint8List> stream, {
+    void Function(String partialText)? onPartialText,
+  }) async {
+    final rawAll = StringBuffer();
+    final contentBuf = StringBuffer();
+    var lineCarry = '';
+
+    void processLine(String rawLine) {
+      final clean = rawLine.trim();
+      if (!clean.startsWith('data:')) return;
+      final payload = clean.substring(5).trim();
+      if (payload.isEmpty || payload == '[DONE]') return;
+      try {
+        final decoded = jsonDecode(payload);
+        if (decoded is Map && decoded['choices'] is List) {
+          final choices = decoded['choices'] as List;
+          if (choices.isEmpty) return;
+          final first = choices.first;
+          if (first is Map) {
+            String? piece;
+            final delta = first['delta'];
+            if (delta is Map && delta['content'] is String) {
+              piece = delta['content'] as String;
+            } else if (first['message'] is Map &&
+                first['message']['content'] is String) {
+              piece = first['message']['content'] as String;
+            }
+            if (piece != null && piece.isNotEmpty) {
+              contentBuf.write(piece);
+              if (onPartialText != null) {
+                final cleaned = stripThinkBlocks(contentBuf.toString());
+                if (cleaned.isNotEmpty) {
+                  onPartialText(cleaned);
+                }
+              }
+            }
+          }
+        }
+      } catch (_) {}
     }
-    return utf8.decode(chunks, allowMalformed: true);
+
+    await for (final chunk in stream) {
+      final decoded = utf8.decode(chunk, allowMalformed: true);
+      rawAll.write(decoded);
+      lineCarry += decoded;
+      while (true) {
+        final nl = lineCarry.indexOf('\n');
+        if (nl == -1) break;
+        final line = lineCarry.substring(0, nl);
+        lineCarry = lineCarry.substring(nl + 1);
+        processLine(line);
+      }
+    }
+    if (lineCarry.isNotEmpty) {
+      processLine(lineCarry);
+    }
+
+    final streamed = stripThinkBlocks(contentBuf.toString());
+    if (streamed.isNotEmpty) return streamed;
+    return extractFromStreamOrJson(rawAll.toString());
   }
 
   static String? extractFromStreamOrJson(String rawBody) {

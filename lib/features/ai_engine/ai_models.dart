@@ -29,6 +29,7 @@ class AiConfig {
     required this.nineRouterBaseUrl,
     required this.nineRouterApiKey,
     required this.nineRouterModel,
+    this.nineRouterFastModel = '',
     required this.nineRouterAudioMode,
     this.nineRouterSttModel = 'whisper-1',
   });
@@ -39,8 +40,14 @@ class AiConfig {
   final String nineRouterBaseUrl;
   final String nineRouterApiKey;
   final String nineRouterModel;
+  final String nineRouterFastModel;
   final NineRouterAudioMode nineRouterAudioMode;
   final String nineRouterSttModel;
+
+  String get effectiveNineRouterFastModel =>
+      nineRouterFastModel.trim().isNotEmpty
+          ? nineRouterFastModel.trim()
+          : nineRouterModel.trim();
 
   bool get isConfigured {
     if (provider == AiProviderType.gemini) {

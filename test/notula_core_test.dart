@@ -352,6 +352,29 @@ data: [DONE]
 ''';
       final extracted = NineRouterMomClient.extractFromStreamOrJson(sse);
       expect(extracted, '{"suggested_title": "Rapat BOD"}');
+
+      const cfgSame = AiConfig(
+        provider: AiProviderType.nineRouter,
+        geminiApiKey: '',
+        geminiModel: 'gemini-4-hydrogen',
+        nineRouterBaseUrl: 'http://localhost:20128/v1',
+        nineRouterApiKey: '',
+        nineRouterModel: 'free-model',
+        nineRouterAudioMode: NineRouterAudioMode.auto,
+      );
+      expect(cfgSame.effectiveNineRouterFastModel, 'free-model');
+
+      const cfgFast = AiConfig(
+        provider: AiProviderType.nineRouter,
+        geminiApiKey: '',
+        geminiModel: 'gemini-4-hydrogen',
+        nineRouterBaseUrl: 'http://localhost:20128/v1',
+        nineRouterApiKey: '',
+        nineRouterModel: 'free-model',
+        nineRouterFastModel: 'sihemat-fast',
+        nineRouterAudioMode: NineRouterAudioMode.auto,
+      );
+      expect(cfgFast.effectiveNineRouterFastModel, 'sihemat-fast');
     });
 
     test('AES-256-GCM backup encrypts and decrypts cleanly and rejects wrong password', () async {

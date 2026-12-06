@@ -22,6 +22,7 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen> {
       TextEditingController(text: NineRouterMomClient.defaultBaseUrl);
   final _nineKeyCtrl = TextEditingController();
   final _nineModelCtrl = TextEditingController();
+  final _nineFastModelCtrl = TextEditingController();
   final _nineSttModelCtrl = TextEditingController(text: 'whisper-1');
   NineRouterAudioMode _nineAudioMode = NineRouterAudioMode.auto;
 
@@ -43,6 +44,7 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen> {
     _nineUrlCtrl.dispose();
     _nineKeyCtrl.dispose();
     _nineModelCtrl.dispose();
+    _nineFastModelCtrl.dispose();
     _nineSttModelCtrl.dispose();
     super.dispose();
   }
@@ -57,6 +59,7 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen> {
       _nineUrlCtrl.text = cfg.nineRouterBaseUrl;
       _nineKeyCtrl.text = cfg.nineRouterApiKey;
       _nineModelCtrl.text = cfg.nineRouterModel;
+      _nineFastModelCtrl.text = cfg.nineRouterFastModel;
       _nineSttModelCtrl.text = cfg.nineRouterSttModel;
       _nineAudioMode = cfg.nineRouterAudioMode;
       _loading = false;
@@ -71,6 +74,7 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen> {
       nineRouterBaseUrl: _nineUrlCtrl.text.trim(),
       nineRouterApiKey: _nineKeyCtrl.text.trim(),
       nineRouterModel: _nineModelCtrl.text.trim(),
+      nineRouterFastModel: _nineFastModelCtrl.text.trim(),
       nineRouterAudioMode: _nineAudioMode,
       nineRouterSttModel: _nineSttModelCtrl.text.trim().isEmpty
           ? 'whisper-1'
@@ -126,6 +130,18 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen> {
         _fetchedNineModels = models;
         if (models.isNotEmpty && _nineModelCtrl.text.trim().isEmpty) {
           _nineModelCtrl.text = models.first;
+        }
+        if (models.length > 1 && _nineFastModelCtrl.text.trim().isEmpty) {
+          final fastCandidate = models.where((m) {
+            final lower = m.toLowerCase();
+            return lower.contains('fast') ||
+                lower.contains('flash') ||
+                lower.contains('lite') ||
+                lower.contains('low');
+          }).firstOrNull;
+          if (fastCandidate != null) {
+            _nineFastModelCtrl.text = fastCandidate;
+          }
         }
       });
       ScaffoldMessenger.of(context).showSnackBar(
@@ -362,6 +378,40 @@ class _AiSettingsScreenState extends ConsumerState<AiSettingsScreen> {
                                 setState(() => _nineModelCtrl.text = m),
                           );
                         }).toList(),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _nineFastModelCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Model Cepat — Follow-Up WA & Brief (Opsional)',
+                        hintText: 'Kosongkan untuk sama dgn model utama (mis. sihemat-fast)',
+                      ),
+                    ),
+                    if (_fetchedNineModels.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          ChoiceChip(
+                            label: const Text(
+                              'Sama dgn Utama',
+                              style: TextStyle(fontSize: 11),
+                            ),
+                            selected: _nineFastModelCtrl.text.trim().isEmpty,
+                            onSelected: (_) =>
+                                setState(() => _nineFastModelCtrl.clear()),
+                          ),
+                          ..._fetchedNineModels.take(12).map((m) {
+                            return ChoiceChip(
+                              label: Text(m, style: const TextStyle(fontSize: 11)),
+                              selected: _nineFastModelCtrl.text.trim() == m,
+                              onSelected: (_) =>
+                                  setState(() => _nineFastModelCtrl.text = m),
+                            );
+                          }),
+                        ],
                       ),
                     ],
                     const SizedBox(height: 14),

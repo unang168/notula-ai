@@ -6,6 +6,10 @@ import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ResultReceiver
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -23,6 +27,35 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "id.notulaai/mom_processing")
+            .setMethodCallHandler { call, result ->
+                val service = Intent(this, MomProcessingService::class.java)
+                when (call.method) {
+                    "start" -> {
+                        service.putExtra(
+                            MomProcessingService.EXTRA_STARTED,
+                            object : ResultReceiver(Handler(Looper.getMainLooper())) {
+                                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                                    result.success(resultCode == MomProcessingService.STARTED)
+                                }
+                            },
+                        )
+                        try {
+                            ContextCompat.startForegroundService(this, service)
+                        } catch (e: IllegalStateException) {
+                            result.error("START_FAILED", e.message, null)
+                        } catch (e: SecurityException) {
+                            result.error("START_FAILED", e.message, null)
+                        }
+                    }
+                    "stop" -> {
+                        stopService(service)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, audioChannelName)
             .setMethodCallHandler { call, result ->

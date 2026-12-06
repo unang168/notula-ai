@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:notula_ai/core/database/app_database.dart';
 import 'package:notula_ai/core/security/secure_storage_service.dart';
 import 'package:notula_ai/core/utils/formatters.dart';
@@ -30,6 +31,8 @@ class MomAiOrchestrator {
         NineRouterMomClient.defaultBaseUrl;
     final nineKey = await keyStore.read(StorageKeys.nineRouterApiKey) ?? '';
     final nineModel = await keyStore.read(StorageKeys.nineRouterModel) ?? '';
+    final nineFastModel =
+        await keyStore.read(StorageKeys.nineRouterFastModel) ?? '';
     final audioModeRaw = await keyStore.read(StorageKeys.nineRouterAudioMode);
     final sttModel =
         await keyStore.read(StorageKeys.nineRouterSttModel) ?? 'whisper-1';
@@ -50,6 +53,7 @@ class MomAiOrchestrator {
       nineRouterBaseUrl: nineUrl,
       nineRouterApiKey: nineKey,
       nineRouterModel: nineModel,
+      nineRouterFastModel: nineFastModel,
       nineRouterAudioMode: parsedAudioMode,
       nineRouterSttModel: sttModel.isEmpty ? 'whisper-1' : sttModel,
     );
@@ -73,6 +77,10 @@ class MomAiOrchestrator {
     await keyStore.write(
       StorageKeys.nineRouterModel,
       config.nineRouterModel.trim(),
+    );
+    await keyStore.write(
+      StorageKeys.nineRouterFastModel,
+      config.nineRouterFastModel.trim(),
     );
     final audioModeStr = switch (config.nineRouterAudioMode) {
       NineRouterAudioMode.directAudio => 'direct_audio',
@@ -554,6 +562,9 @@ class MomAiOrchestrator {
     required ActionItemWithContext item,
     required String tone,
     String managerName = '',
+    CancelToken? cancelToken,
+    void Function(String partialText)? onPartialText,
+    void Function(String errorMessage)? onErrorFallback,
   }) async {
     final config = await loadConfig();
     if (!config.isConfigured) {
@@ -573,31 +584,37 @@ class MomAiOrchestrator {
         : 'segera';
     final toneDesc = switch (tone) {
       'FIRM' =>
-        'Tegas, lugas, dan profesional (untuk deadline besok/hari ini/terlambat) namun tetap menjaga hubungan baik antar-manager.',
+        'Tegas, lugas, dan profesional (deadline dekat/terlambat), tetap sopan antar-manager.',
       'BOD_UPDATE' =>
-        'Laporan/update eksekutif yang sangat ringkas dan sopan untuk level BOD/Direksi.',
+        'Update eksekutif sangat ringkas & sopan untuk level BOD/Direksi.',
       _ =>
-        'Kolaboratif, hangat, dan profesional untuk rekan sesama Manager departemen lain.',
+        'Kolaboratif, hangat, dan profesional untuk rekan sesama Manager.',
     };
 
     final prompt = '''
-Buatkan 1 pesan WhatsApp singkat (maksimal 5-6 baris) berbahasa Indonesia korporat yang natural dan siap kirim (tanpa subjek, tanpa tanda kutip pembungkus).
-
-Konteks:
-- Nada bahasa: $toneDesc
-- Penerima / PIC: ${item.displayPicName}${item.displayDepartment.isNotEmpty ? ' (Dept ${item.displayDepartment})' : ''}
-- Rapat asal: "$meetingTitle"${meetingDate.isNotEmpty ? ' pada $meetingDate' : ''}
-- Action Item: ${item.action.title}
-${item.action.detail.isNotEmpty ? '- Detail: ${item.action.detail}\n' : ''}- Target Tenggat: $dueLabel
-- Status saat ini: ${AppFormatters.statusLabel(item.action.status)}
-- Sudah pernah di-follow-up sebelumnya: ${item.followUpCount} kali
-${managerName.isNotEmpty ? '- Pengirim: $managerName\n' : ''}
-Langsung tulis isi pesannya saja.
+Tulis 1 pesan WhatsApp singkat (maks. 4-5 baris) Bahasa Indonesia korporat siap kirim. Tanpa subjek, tanpa tanda kutip pembungkus, langsung isi pesannya saja.
+Nada: $toneDesc
+PIC: ${item.displayPicName}${item.displayDepartment.isNotEmpty ? ' (${item.displayDepartment})' : ''}
+Rapat: "$meetingTitle"${meetingDate.isNotEmpty ? ' ($meetingDate)' : ''}
+Tugas: ${item.action.title}${item.action.detail.isNotEmpty ? ' — ${item.action.detail}' : ''}
+Tenggat: $dueLabel | Status: ${AppFormatters.statusLabel(item.action.status)} | Follow-up ke-${item.followUpCount + 1}${managerName.isNotEmpty ? '\nPengirim: $managerName' : ''}
 ''';
 
     try {
-      return await _runSimpleTextPrompt(config: config, prompt: prompt);
-    } catch (_) {
+      return await _runSimpleTextPrompt(
+        config: config,
+        prompt: prompt,
+        maxTokens: 450,
+        reasoningEffort: 'none',
+        receiveTimeout: const Duration(seconds: 30),
+        cancelToken: cancelToken,
+        onPartialText: onPartialText,
+      );
+    } catch (e) {
+      if (cancelToken?.isCancelled == true) {
+        rethrow;
+      }
+      onErrorFallback?.call(e.toString());
       return buildOfflineFollowUpTemplate(
         item: item,
         tone: tone,
@@ -807,21 +824,32 @@ ${contextBuf.toString()}
   Future<String> _runSimpleTextPrompt({
     required AiConfig config,
     required String prompt,
-  }) {
+    int maxTokens = 1536,
+    String reasoningEffort = 'low',
+    Duration? receiveTimeout,
+    CancelToken? cancelToken,
+    void Function(String partialText)? onPartialText,
+  }) async {
     if (config.provider == AiProviderType.gemini) {
-      return _gemini.createInteraction(
+      final res = await _gemini.createInteraction(
         apiKey: config.geminiApiKey,
         model: config.geminiModel,
         input: prompt,
-        maxOutputTokens: 2048,
+        maxOutputTokens: maxTokens,
       );
+      onPartialText?.call(res);
+      return res;
     }
     return _nineRouter.createChatCompletion(
       baseUrl: config.nineRouterBaseUrl,
       apiKey: config.nineRouterApiKey,
-      model: config.nineRouterModel,
+      model: config.effectiveNineRouterFastModel,
       userText: prompt,
-      maxTokens: 2048,
+      maxTokens: maxTokens,
+      reasoningEffort: reasoningEffort,
+      receiveTimeout: receiveTimeout ?? const Duration(seconds: 45),
+      cancelToken: cancelToken,
+      onPartialText: onPartialText,
     );
   }
 

@@ -10,6 +10,7 @@ class StorageKeys {
   static const String nineRouterBaseUrl = 'nine_router_base_url';
   static const String nineRouterApiKey = 'nine_router_api_key';
   static const String nineRouterModel = 'nine_router_model';
+  static const String nineRouterFastModel = 'nine_router_fast_model';
   static const String nineRouterAudioMode = 'nine_router_audio_mode'; // 'auto' | 'direct_audio' | 'whisper_then_llm'
   static const String nineRouterSttModel = 'nine_router_stt_model';
 

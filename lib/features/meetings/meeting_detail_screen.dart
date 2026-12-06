@@ -10,6 +10,7 @@ import 'package:notula_ai/core/theme/app_theme.dart';
 import 'package:notula_ai/core/utils/formatters.dart';
 import 'package:notula_ai/features/actions/follow_up_sheet.dart';
 import 'package:notula_ai/features/ai_engine/ai_models.dart';
+import 'package:notula_ai/features/ai_engine/mom_background_service.dart';
 import 'package:notula_ai/features/export/mom_export_service.dart';
 import 'package:notula_ai/features/guide/app_guide_screen.dart';
 import 'package:notula_ai/features/meetings/regenerate_mom_sheet.dart';
@@ -231,6 +232,7 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
     final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
     lockNotifier.acquire();
     try {
+      await MomBackgroundService.acquire();
       final db = ref.read(databaseProvider);
 
       // Persist newly added photos & voice notes so they remain attached to the meeting
@@ -383,6 +385,7 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
       );
     } finally {
       lockNotifier.release();
+      await MomBackgroundService.release();
     }
   }
 
