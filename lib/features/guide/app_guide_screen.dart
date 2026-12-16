@@ -179,6 +179,7 @@ class AppGuideScreen extends StatelessWidget {
               'Mode Rekam Live: merekam audio terus berjalan aman walau layar HP terkunci. Gunakan tombol cepat Bookmark (Keputusan / Action / Penting) saat momen krusial terjadi tanpa perlu mengetik.',
               'Mode Voice Debrief (BOD Sensitif): bila rapat tidak boleh direkam, cukup ceritakan ulang inti rapat selama 1–2 menit seusai rapat dan AI langsung menyusun MOM formalnya.',
               'Mode Scan / Import: foto papan tulis/slide atau import rekaman Zoom/Teams/WhatsApp untuk dirangkum AI.',
+              'Generate AI Anti-Putus (Layar Redup & Background): saat AI menyusun MOM, layar otomatis diredupkan (tetap menyala hemat baterai — tersedia tombol Terangkan/Redupkan Layar) dan dilindungi layanan latar belakang + WifiLock agar proses AI tetap berjalan aman walau layar HP dikunci.',
               'Simpan profil suara (5–10 detik) di Direktori BOD & Manager agar AI dapat mengenali siapa yang berbicara & menghitung jumlah peserta secara otomatis.',
             ],
           ),
@@ -193,6 +194,7 @@ class AppGuideScreen extends StatelessWidget {
             initiallyExpanded: initialTopic == GuideTopic.audioAndRegenerate,
             steps: const [
               'Pemutar Audio Interaktif: di Detail MOM, geser progress bar (slider) langsung ke menit/detik yang diinginkan, gunakan tombol -15d / +15d, ubah kecepatan putar (1.0x s/d 2.0x), atau ketuk chip Bookmark untuk melompat tepat ke momen tersebut.',
+              'Bagikan Voice Note Saja ke WhatsApp / Telegram: ketuk tombol "Share WA / TG" langsung pada kartu rekaman suara (atau menu ⋮ → Bagikan Voice Note Saja) untuk mengirim file audio saja tanpa teks MOM dengan nama file rapi.',
               'Rincian Revisi & Perubahan: perubahan spesifik (mis. Google Form soal no.1 → rating 1 s/d 10) tercatat item per item. Ketuk kartu revisi untuk mengedit atau menandainya Privat.',
               'Regenerate MOM dengan AI: ketuk tombol "Regenerate" di Detail Rapat jika ingin melengkapi MOM. Anda bisa menulis instruksi tambahan (atau pilih chip cepat), menambah foto whiteboard yang tertinggal, atau merekam Voice Note susulan.',
               'Status Action Item yang sudah dicentang Selesai otomatis dipertahankan saat Regenerate MOM.',

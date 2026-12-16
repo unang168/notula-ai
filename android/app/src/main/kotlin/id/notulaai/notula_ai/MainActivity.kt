@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
+import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -33,6 +34,11 @@ class MainActivity : FlutterFragmentActivity() {
                 val service = Intent(this, MomProcessingService::class.java)
                 when (call.method) {
                     "start" -> {
+                        val step = call.argument<String>("step")
+                        service.action = MomProcessingService.ACTION_START
+                        if (!step.isNullOrBlank()) {
+                            service.putExtra(MomProcessingService.EXTRA_STEP, step)
+                        }
                         service.putExtra(
                             MomProcessingService.EXTRA_STARTED,
                             object : ResultReceiver(Handler(Looper.getMainLooper())) {
@@ -49,7 +55,26 @@ class MainActivity : FlutterFragmentActivity() {
                             result.error("START_FAILED", e.message, null)
                         }
                     }
+                    "updateStep" -> {
+                        val step = call.argument<String>("step") ?: ""
+                        if (step.isNotBlank()) {
+                            service.action = MomProcessingService.ACTION_UPDATE_STEP
+                            service.putExtra(MomProcessingService.EXTRA_STEP, step)
+                            try {
+                                startService(service)
+                            } catch (_: Throwable) {
+                            }
+                        }
+                        result.success(null)
+                    }
+                    "setScreenDim" -> {
+                        val keepOn = call.argument<Boolean>("keepOn") ?: false
+                        val dimmed = call.argument<Boolean>("dimmed") ?: false
+                        applyScreenKeepAliveDim(keepOn = keepOn, dimmed = dimmed)
+                        result.success(true)
+                    }
                     "stop" -> {
+                        applyScreenKeepAliveDim(keepOn = false, dimmed = false)
                         stopService(service)
                         result.success(null)
                     }
@@ -350,7 +375,28 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    private fun applyScreenKeepAliveDim(keepOn: Boolean, dimmed: Boolean) {
+        runOnUiThread {
+            try {
+                if (keepOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                val attrs = window.attributes
+                attrs.screenBrightness = if (keepOn && dimmed) {
+                    0.08f
+                } else {
+                    WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+                window.attributes = attrs
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     override fun onDestroy() {
+        applyScreenKeepAliveDim(keepOn = false, dimmed = false)
         stopPlaybackInternal()
         super.onDestroy()
     }

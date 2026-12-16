@@ -345,7 +345,7 @@ class MomAiOrchestrator {
         input: inputParts,
         systemInstruction: systemPrompt,
         jsonSchema: MomJsonSchemas.momExtractionSchema,
-        maxOutputTokens: 14000,
+        maxOutputTokens: 12000,
       );
 
       return ExtractedMomResult.parseFromModelText(
@@ -416,6 +416,8 @@ class MomAiOrchestrator {
           label: label,
         ));
       }
+      final startAt = DateTime.now();
+      var lastReportedChars = 0;
       final raw = await _nineRouter.createChatCompletion(
         baseUrl: config.nineRouterBaseUrl,
         apiKey: config.nineRouterApiKey,
@@ -425,7 +427,17 @@ class MomAiOrchestrator {
         images: images,
         audioAttachments: attachments,
         jsonSchema: MomJsonSchemas.momExtractionSchema,
-        maxTokens: 8192,
+        maxTokens: 6144,
+        reasoningEffort: 'low',
+        onPartialText: (partial) {
+          if (partial.length - lastReportedChars >= 240) {
+            lastReportedChars = partial.length;
+            final sec = DateTime.now().difference(startAt).inSeconds;
+            onProgress?.call(
+              'AI menyusun MOM... (${partial.length} karakter • ${sec}d)',
+            );
+          }
+        },
       );
       return ExtractedMomResult.parseFromModelText(
         raw,
@@ -465,6 +477,8 @@ class MomAiOrchestrator {
           : textPrompt;
 
       onProgress?.call('AI 9Router sedang menyusun MOM & rincian revisi...');
+      final startAt = DateTime.now();
+      var lastReportedChars = 0;
       final raw = await _nineRouter.createChatCompletion(
         baseUrl: config.nineRouterBaseUrl,
         apiKey: config.nineRouterApiKey,
@@ -473,7 +487,17 @@ class MomAiOrchestrator {
         systemInstruction: systemPrompt,
         images: images,
         jsonSchema: MomJsonSchemas.momExtractionSchema,
-        maxTokens: 8192,
+        maxTokens: 6144,
+        reasoningEffort: 'low',
+        onPartialText: (partial) {
+          if (partial.length - lastReportedChars >= 240) {
+            lastReportedChars = partial.length;
+            final sec = DateTime.now().difference(startAt).inSeconds;
+            onProgress?.call(
+              'AI menyusun MOM... (${partial.length} karakter • ${sec}d)',
+            );
+          }
+        },
       );
       return ExtractedMomResult.parseFromModelText(
         raw,
@@ -492,6 +516,8 @@ class MomAiOrchestrator {
     // No audio attached (photos or text notes only)
     if (validAudios.isEmpty) {
       onProgress?.call('AI 9Router sedang menyusun MOM & Action Items...');
+      final startAt = DateTime.now();
+      var lastReportedChars = 0;
       final raw = await _nineRouter.createChatCompletion(
         baseUrl: config.nineRouterBaseUrl,
         apiKey: config.nineRouterApiKey,
@@ -500,7 +526,17 @@ class MomAiOrchestrator {
         systemInstruction: systemPrompt,
         images: images,
         jsonSchema: MomJsonSchemas.momExtractionSchema,
-        maxTokens: 8192,
+        maxTokens: 6144,
+        reasoningEffort: 'low',
+        onPartialText: (partial) {
+          if (partial.length - lastReportedChars >= 240) {
+            lastReportedChars = partial.length;
+            final sec = DateTime.now().difference(startAt).inSeconds;
+            onProgress?.call(
+              'AI menyusun MOM... (${partial.length} karakter • ${sec}d)',
+            );
+          }
+        },
       );
       return ExtractedMomResult.parseFromModelText(
         raw,
@@ -892,7 +928,7 @@ Aturan Ketat Ekstraksi & Pengenalan Suara Peserta (Speaker Diarization):
    - Untuk pembicara yang tidak teridentifikasi namanya, beri label konsisten `"Pembicara 1"`, `"Pembicara 2"`, dst. dan jelaskan singkat karakter suaranya di `voice_characteristics` (mis. "Suara pria, membahas logistik gudang") agar Manager mudah memberi nama nanti.
    - Hitung estimasi persentase porsi bicara tiap peserta (`estimated_talk_share_percent`, total mendekati 100%).
    - Rangkum poin-poin pembahasan utama (`key_points`) dan sikap/komitmen (`stances_or_commitments`) masing-masing peserta secara objektif.
-   - Pada `transcript_clean`, format kronologis percakapan dengan label nama/pembicara (mis. `[00:03:12] Budi Santoso (IT): ...`).
+   - Pada `transcript_clean`, JANGAN menulis ulang transkrip penuh kata-per-kata agar respons cepat; cukup buat ringkasan kronologis padat per segmen topik (maksimal 8-12 poin singkat ber-timestamp, mis. `[00:03:12] Budi Santoso (IT): Memaparkan revisi Google Form soal no.1 & no.2`).
 5. Setiap Action Item WAJIB konkret (dimulai kata kerja aksi, mis. "Revisi Google Form Evaluasi...", "Finalisasi RAB...").
 6. Cocokkan nama PIC ke daftar Direktori Peserta yang diberikan bila cocok atau mirip (termasuk panggilan Pak/Bu/Mas/Mbak, alias, atau hasil pengenalan suara). Jika tugas adalah tanggung jawab pengguna ("Saya"), set `is_my_task: true`.
 7. Konversikan tenggat waktu relatif ("Jumat depan", "akhir bulan", "H+3", "lusa", "besok") menjadi tanggal ISO pasti `YYYY-MM-DD` berdasarkan tanggal rapat yang diberikan. Jika benar-benar tidak disebut, isi string kosong `""`.

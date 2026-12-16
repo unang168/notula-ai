@@ -108,11 +108,13 @@ void main() {
       expect(parsed.detailedRevisions.last.afterState, contains('belum lengkap'));
     });
 
-    test('MOM prompts enforce granular revision capture and regeneration instructions', () {
+    test('MOM prompts enforce granular revision capture, compact transcript, and regeneration instructions', () {
       final sys = MomAiOrchestrator.buildMomSystemInstruction('CROSS_DEPT');
       expect(sys, contains('detailed_revisions'));
       expect(sys, contains('1 s/d 10'));
       expect(sys, contains('PRIORITAS TINGGI'));
+      expect(sys, contains('JANGAN menulis ulang transkrip penuh'));
+      expect(sys, contains('maksimal 8-12 poin'));
 
       final user = MomAiOrchestrator.buildMomUserPrompt(
         heldAt: DateTime(2026, 11, 30),
@@ -325,6 +327,120 @@ void main() {
       );
       expect(perSpeakerText, contains('PEMBAHASAN PER PESERTA (2 Suara)'));
       expect(perSpeakerText, contains('Andi (Ops)'));
+    });
+
+    test('prepares voice note only files with chat-friendly MIME and clean filenames', () async {
+      final now = DateTime(2026, 12, 16, 10, 30);
+      final meeting = MeetingsTableData(
+        id: 'm_vn',
+        momCode: 'MOM/2026/12/008',
+        title: 'Rapat BOD: Evaluasi Q4 / 2026!',
+        heldAt: now,
+        location: 'Ruang BOD',
+        captureMode: 'LIVE',
+        templateType: 'BOD',
+        executiveSummary: 'Ringkasan tidak ikut dikirim.',
+        detailedRevisionsJson: '[]',
+        risksJson: '[]',
+        parkingLotJson: '[]',
+        internalNotes: 'RAHASIA',
+        transcriptText: '',
+        detectedSpeakerCount: 0,
+        speakerAnalysisJson: '',
+        lastPdfPath: '',
+        lastPdfLetterheadVersion: 0,
+        status: 'FINAL',
+        isConfidential: true,
+        createdAt: now,
+        updatedAt: now,
+      );
+
+      expect(
+        MomExportService.resolveShareAudioMimeType('/tmp/rec.m4a', storedMime: 'audio/m4a'),
+        'audio/mp4',
+      );
+      expect(MomExportService.resolveShareAudioMimeType('/tmp/rec.mp3'), 'audio/mpeg');
+      expect(MomExportService.resolveShareAudioMimeType('/tmp/rec.ogg'), 'audio/ogg');
+      expect(MomExportService.resolveShareAudioMimeType('/tmp/rec.wav'), 'audio/wav');
+
+      final tmpDir = await Directory.systemTemp.createTemp('notula_vn_share_test_');
+      try {
+        final audio1 = File('${tmpDir.path}/raw_1.m4a');
+        final audio2 = File('${tmpDir.path}/raw_2.mp3');
+        final bytes1 = Uint8List.fromList([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]);
+        final bytes2 = Uint8List.fromList([0x49, 0x44, 0x33, 0x03, 0x00, 0x01, 0x02]);
+        await audio1.writeAsBytes(bytes1, flush: true);
+        await audio2.writeAsBytes(bytes2, flush: true);
+
+        final media1 = MeetingMediaTableData(
+          id: 'aud1',
+          meetingId: 'm_vn',
+          mediaType: 'AUDIO',
+          localPath: audio1.path,
+          caption: 'Rekaman Utama',
+          durationSec: 120,
+          sizeBytes: bytes1.length,
+          mimeType: 'audio/m4a',
+          createdAt: now,
+        );
+        final media2 = MeetingMediaTableData(
+          id: 'aud2',
+          meetingId: 'm_vn',
+          mediaType: 'AUDIO',
+          localPath: audio2.path,
+          caption: 'Voice Note Tambahan',
+          durationSec: 45,
+          sizeBytes: bytes2.length,
+          mimeType: 'audio/mpeg',
+          createdAt: now,
+        );
+
+        expect(
+          MomExportService.buildCleanVoiceNoteFileName(meeting, media1),
+          'NotulaAI_Rapat_BOD_Evaluasi_Q4_2026_2026-12-16.m4a',
+        );
+        expect(
+          MomExportService.buildCleanVoiceNoteFileName(meeting, media2, index: 1, total: 2),
+          'NotulaAI_Rapat_BOD_Evaluasi_Q4_2026_2026-12-16_Part2.mp3',
+        );
+
+        final prepared = await MomExportService.prepareVoiceNotesForShare(
+          meeting: meeting,
+          audios: [media1, media2],
+          targetDir: tmpDir,
+        );
+        expect(prepared.length, 2);
+        expect(prepared[0].mimeType, 'audio/mp4');
+        expect(prepared[0].file.path, endsWith('_Part1.m4a'));
+        expect(await prepared[0].file.readAsBytes(), bytes1);
+        expect(prepared[1].mimeType, 'audio/mpeg');
+        expect(prepared[1].file.path, endsWith('_Part2.mp3'));
+        expect(await prepared[1].file.readAsBytes(), bytes2);
+
+        final missingMedia = MeetingMediaTableData(
+          id: 'aud_missing',
+          meetingId: 'm_vn',
+          mediaType: 'AUDIO',
+          localPath: '${tmpDir.path}/does_not_exist.m4a',
+          caption: '',
+          durationSec: 0,
+          sizeBytes: 0,
+          mimeType: 'audio/m4a',
+          createdAt: now,
+        );
+        await expectLater(
+          MomExportService.prepareVoiceNotesForShare(
+            meeting: meeting,
+            audios: [missingMedia],
+            targetDir: tmpDir,
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+      } finally {
+        if (await tmpDir.exists()) {
+          await tmpDir.delete(recursive: true);
+        }
+      }
     });
   });
 

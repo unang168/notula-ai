@@ -1037,6 +1037,115 @@ class MomExportService {
     return file;
   }
 
+  /// Resolves a chat-app friendly MIME type (WhatsApp / Telegram recognize
+  /// `audio/mp4` for `.m4a` files so they appear as inline playable audio).
+  static String resolveShareAudioMimeType(
+    String filePath, {
+    String storedMime = '',
+  }) {
+    final ext = p.extension(filePath).toLowerCase();
+    return switch (ext) {
+      '.m4a' || '.mp4' => 'audio/mp4',
+      '.mp3' => 'audio/mpeg',
+      '.ogg' || '.opus' => 'audio/ogg',
+      '.wav' => 'audio/wav',
+      '.aac' => 'audio/aac',
+      '.flac' => 'audio/flac',
+      '.webm' => 'audio/webm',
+      _ => storedMime.trim().isEmpty || storedMime == 'audio/m4a'
+          ? 'audio/mp4'
+          : storedMime.trim(),
+    };
+  }
+
+  /// Builds a clean, human-readable filename for sharing a voice note to chat apps.
+  static String buildCleanVoiceNoteFileName(
+    MeetingsTableData meeting,
+    MeetingMediaTableData audio, {
+    int index = 0,
+    int total = 1,
+  }) {
+    final ext = p.extension(audio.localPath).toLowerCase();
+    final safeExt = ext.isNotEmpty ? ext : '.m4a';
+    final rawTitle = meeting.title.trim().isNotEmpty
+        ? meeting.title.trim()
+        : (meeting.momCode.isNotEmpty ? meeting.momCode : 'Rapat');
+    final cleanTitle = rawTitle
+        .replaceAll(RegExp(r'[^a-zA-Z0-9\s_-]'), '')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), '_');
+    final shortTitle = cleanTitle.isEmpty
+        ? 'Rapat'
+        : (cleanTitle.length > 36 ? cleanTitle.substring(0, 36) : cleanTitle);
+    final datePart = AppFormatters.isoDate(meeting.heldAt);
+    final suffix = total > 1 ? '_Part${index + 1}' : '';
+    return 'NotulaAI_${shortTitle}_$datePart$suffix$safeExt';
+  }
+
+  /// Copies selected audio files into a shareable temporary directory with clean
+  /// filenames so WhatsApp, Telegram, and other chat apps display them neatly.
+  static Future<List<({File file, String mimeType})>> prepareVoiceNotesForShare({
+    required MeetingsTableData meeting,
+    required List<MeetingMediaTableData> audios,
+    Directory? targetDir,
+  }) async {
+    final dir = targetDir ?? await getTemporaryDirectory();
+    final shareSubDir = Directory(p.join(dir.path, 'notula_vn_share'));
+    if (!await shareSubDir.exists()) {
+      await shareSubDir.create(recursive: true);
+    }
+
+    final existingAudios = <MeetingMediaTableData>[];
+    for (final a in audios) {
+      if (await File(a.localPath).exists()) {
+        existingAudios.add(a);
+      }
+    }
+    if (existingAudios.isEmpty) {
+      throw const FileSystemException('File rekaman suara tidak ditemukan di perangkat.');
+    }
+
+    final prepared = <({File file, String mimeType})>[];
+    for (var i = 0; i < existingAudios.length; i++) {
+      final a = existingAudios[i];
+      final fileName = buildCleanVoiceNoteFileName(
+        meeting,
+        a,
+        index: i,
+        total: existingAudios.length,
+      );
+      final dest = File(p.join(shareSubDir.path, fileName));
+      await File(a.localPath).copy(dest.path);
+      prepared.add((
+        file: dest,
+        mimeType: resolveShareAudioMimeType(a.localPath, storedMime: a.mimeType),
+      ));
+    }
+    return prepared;
+  }
+
+  /// Shares ONLY the audio/voice note file(s) to WhatsApp, Telegram, or any
+  /// chat/messaging app — with zero MOM text attached.
+  static Future<List<File>> shareVoiceNotesOnly({
+    required MeetingsTableData meeting,
+    required List<MeetingMediaTableData> audios,
+  }) async {
+    final prepared = await prepareVoiceNotesForShare(
+      meeting: meeting,
+      audios: audios,
+    );
+    final xFiles = prepared
+        .map((e) => XFile(e.file.path, mimeType: e.mimeType))
+        .toList();
+    await SharePlus.instance.share(
+      ShareParams(
+        files: xFiles,
+        subject: 'Voice Note — ${meeting.title}',
+      ),
+    );
+    return prepared.map((e) => e.file).toList();
+  }
+
   /// Opens WhatsApp chat directly to [phoneWa] with pre-filled [message].
   /// Falls back to system share sheet if no phone number is configured.
   static Future<bool> launchWhatsAppDirect({

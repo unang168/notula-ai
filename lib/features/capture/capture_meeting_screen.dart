@@ -66,6 +66,13 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
   // AI Processing overlay state
   bool _isProcessingAi = false;
   String _processingStep = '';
+  bool _isScreenDimmed = true;
+
+  Future<void> _toggleScreenDim() async {
+    final next = !_isScreenDimmed;
+    setState(() => _isScreenDimmed = next);
+    await MomBackgroundService.setScreenDimmed(next);
+  }
 
   @override
   void initState() {
@@ -477,13 +484,17 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
 
     setState(() {
       _isProcessingAi = true;
+      _isScreenDimmed = true;
       _processingStep = 'Menyimpan bahan rapat secara lokal...';
     });
 
     final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
     lockNotifier.acquire();
     try {
-      await MomBackgroundService.acquire();
+      await MomBackgroundService.acquire(
+        keepScreenDim: true,
+        initialStep: 'Menyimpan bahan rapat secara lokal...',
+      );
       final db = ref.read(databaseProvider);
       final meetingId = await _ensureDraftMeeting(status: 'PROCESSING');
       await _persistSessionMediaAndBookmarks(meetingId);
@@ -513,11 +524,14 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
             imageMedia: imageMedia,
             manualNotes: _notesController.text.trim(),
             onProgress: (msg) {
+              MomBackgroundService.updateStep(msg);
               if (mounted) setState(() => _processingStep = msg);
             },
           );
 
-      setState(() => _processingStep = 'Memetakan suara peserta, PIC & pengingat...');
+      const mappingStep = 'Memetakan suara peserta, PIC & pengingat...';
+      MomBackgroundService.updateStep(mappingStep);
+      setState(() => _processingStep = mappingStep);
 
       // Enrich speaker analysis against Directory contacts
       SpeakerAnalysisResult? enrichedSpeakers = extracted.speakerAnalysis;
@@ -1372,22 +1386,24 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
               ),
             ),
 
-            // AI Processing Overlay
+            // AI Processing Overlay (Dim-Screen + Background Keep-Alive)
             if (_isProcessingAi)
               Container(
-                color: Colors.black54,
+                color: _isScreenDimmed
+                    ? Colors.black.withValues(alpha: 0.72)
+                    : Colors.black54,
                 child: Center(
                   child: Card(
-                    margin: const EdgeInsets.all(32),
+                    margin: const EdgeInsets.all(28),
                     child: Padding(
-                      padding: const EdgeInsets.all(24),
+                      padding: const EdgeInsets.all(22),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           const CircularProgressIndicator(),
                           const SizedBox(height: 18),
                           const Text(
-                            'AI Sedang Bekerja...',
+                            'AI Sedang Menyusun MOM...',
                             style: TextStyle(
                               fontWeight: FontWeight.w800,
                               fontSize: 16,
@@ -1403,6 +1419,63 @@ class _CaptureMeetingScreenState extends ConsumerState<CaptureMeetingScreen> {
                                   .colorScheme
                                   .onSurfaceVariant,
                             ),
+                          ),
+                          const SizedBox(height: 14),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 9,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.tealAccent(context)
+                                  .withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  _isScreenDimmed
+                                      ? Icons.bedtime_rounded
+                                      : Icons.wb_sunny_outlined,
+                                  size: 16,
+                                  color: AppColors.tealAccent(context),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _isScreenDimmed
+                                        ? 'Layar redup otomatis agar hemat baterai & tidak mati sendiri. Anda juga aman mengunci layar — proses AI tetap berjalan di latar belakang.'
+                                        : 'Layar dijaga tetap menyala. Anda juga aman mengunci layar — proses AI tetap berjalan di latar belakang.',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      height: 1.35,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            icon: Icon(
+                              _isScreenDimmed
+                                  ? Icons.brightness_high_rounded
+                                  : Icons.brightness_low_rounded,
+                              size: 17,
+                            ),
+                            label: Text(
+                              _isScreenDimmed
+                                  ? 'Terangkan Layar'
+                                  : 'Redupkan Layar',
+                            ),
+                            onPressed: _toggleScreenDim,
                           ),
                         ],
                       ),

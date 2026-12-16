@@ -36,6 +36,13 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
   bool _reviewBannerVisible = false;
   bool _isReprocessing = false;
   String _reprocessStep = '';
+  bool _isScreenDimmed = true;
+
+  Future<void> _toggleScreenDim() async {
+    final next = !_isScreenDimmed;
+    setState(() => _isScreenDimmed = next);
+    await MomBackgroundService.setScreenDimmed(next);
+  }
 
   // Audio playback state
   Timer? _playTimer;
@@ -226,13 +233,17 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
 
     setState(() {
       _isReprocessing = true;
+      _isScreenDimmed = true;
       _reprocessStep = 'Menyimpan lampiran tambahan & menyiapkan bahan AI...';
     });
 
     final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
     lockNotifier.acquire();
     try {
-      await MomBackgroundService.acquire();
+      await MomBackgroundService.acquire(
+        keepScreenDim: true,
+        initialStep: 'Menyimpan lampiran tambahan & menyiapkan bahan AI...',
+      );
       final db = ref.read(databaseProvider);
 
       // Persist newly added photos & voice notes so they remain attached to the meeting
@@ -291,6 +302,7 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
             regenerationInstruction: input.extraNote,
             previousMomContext: previousContext,
             onProgress: (step) {
+              MomBackgroundService.updateStep(step);
               if (mounted) setState(() => _reprocessStep = step);
             },
           );
@@ -548,6 +560,36 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
         },
       ),
     );
+  }
+
+  Future<void> _shareVoiceNotes(
+    MeetingDetailBundle bundle,
+    List<MeetingMediaTableData> targets,
+  ) async {
+    if (targets.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Belum ada rekaman suara untuk dibagikan.'),
+        ),
+      );
+      return;
+    }
+    final lockNotifier = ref.read(suppressAutoLockProvider.notifier);
+    lockNotifier.acquire();
+    try {
+      await MomExportService.shareVoiceNotesOnly(
+        meeting: bundle.meeting,
+        audios: targets,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal membagikan voice note: $e')),
+      );
+    } finally {
+      lockNotifier.release();
+    }
   }
 
   Future<void> _exportPdf(
@@ -1413,6 +1455,8 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                           ),
                         );
                       }
+                    case 'share_voice_note':
+                      await _shareVoiceNotes(bundle, audios);
                     case 'wifi_share_audio':
                       if (context.mounted) {
                         Navigator.of(context).push(
@@ -1491,6 +1535,15 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                       title: Text('Sync MOM & Audio via Wi-Fi'),
                     ),
                   ),
+                  if (audios.isNotEmpty)
+                    const PopupMenuItem(
+                      value: 'share_voice_note',
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(Icons.audio_file_rounded),
+                        title: Text('Bagikan Voice Note Saja (WA / Telegram)'),
+                      ),
+                    ),
                   if (audios.isNotEmpty)
                     const PopupMenuItem(
                       value: 'wifi_share_audio',
@@ -1862,6 +1915,28 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                                     ),
                                   ),
                                 ),
+                                if (audios.length > 1) ...[
+                                  FilledButton.tonalIcon(
+                                    style: FilledButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.share_rounded,
+                                      size: 15,
+                                    ),
+                                    label: const Text(
+                                      'Share Semua',
+                                      style: TextStyle(fontSize: 11.5),
+                                    ),
+                                    onPressed: () =>
+                                        _shareVoiceNotes(bundle, audios),
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
                                 OutlinedButton.icon(
                                   style: OutlinedButton.styleFrom(
                                     visualDensity: VisualDensity.compact,
@@ -1872,11 +1947,11 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                                   ),
                                   icon: const Icon(
                                     Icons.wifi_tethering_rounded,
-                                    size: 16,
+                                    size: 15,
                                   ),
                                   label: const Text(
-                                    'Kirim Audio',
-                                    style: TextStyle(fontSize: 12),
+                                    'Wi-Fi',
+                                    style: TextStyle(fontSize: 11.5),
                                   ),
                                   onPressed: () {
                                     Navigator.of(context).push(
@@ -1931,25 +2006,65 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
                                     Row(
                                       children: [
                                         Expanded(
-                                          child: Text(
-                                            a.caption.trim().isNotEmpty
-                                                ? a.caption.trim()
-                                                : (idx == 0
-                                                    ? 'Rekaman Utama Rapat'
-                                                    : 'Rekaman Audio #${idx + 1}'),
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 13.5,
-                                            ),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                a.caption.trim().isNotEmpty
+                                                    ? a.caption.trim()
+                                                    : (idx == 0
+                                                        ? 'Rekaman Utama Rapat'
+                                                        : 'Rekaman Audio #${idx + 1}'),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 13.5,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                AppFormatters.fileSize(
+                                                  a.sizeBytes,
+                                                ),
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: Theme.of(context)
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
-                                        Text(
-                                          AppFormatters.fileSize(a.sizeBytes),
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .onSurfaceVariant,
+                                        const SizedBox(width: 8),
+                                        Tooltip(
+                                          message:
+                                              'Bagikan voice note saja ke WhatsApp, Telegram, atau aplikasi chat lain',
+                                          child: FilledButton.tonalIcon(
+                                            style: FilledButton.styleFrom(
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                                vertical: 6,
+                                              ),
+                                            ),
+                                            icon: const Icon(
+                                              Icons.share_rounded,
+                                              size: 15,
+                                            ),
+                                            label: const Text(
+                                              'Share WA / TG',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            onPressed: () =>
+                                                _shareVoiceNotes(bundle, [a]),
                                           ),
                                         ),
                                       ],
@@ -2827,18 +2942,94 @@ class _MeetingDetailScreenState extends ConsumerState<MeetingDetailScreen> {
 
               if (_isReprocessing)
                 Container(
-                  color: Colors.black54,
+                  color: _isScreenDimmed
+                      ? Colors.black.withValues(alpha: 0.72)
+                      : Colors.black54,
                   child: Center(
                     child: Card(
-                      margin: const EdgeInsets.all(32),
+                      margin: const EdgeInsets.all(28),
                       child: Padding(
-                        padding: const EdgeInsets.all(24),
+                        padding: const EdgeInsets.all(22),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             const CircularProgressIndicator(),
-                            const SizedBox(height: 16),
-                            Text(_reprocessStep, textAlign: TextAlign.center),
+                            const SizedBox(height: 18),
+                            const Text(
+                              'AI Sedang Regenerate MOM...',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 16,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _reprocessStep,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 9,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.tealAccent(context)
+                                    .withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(
+                                    _isScreenDimmed
+                                        ? Icons.bedtime_rounded
+                                        : Icons.wb_sunny_outlined,
+                                    size: 16,
+                                    color: AppColors.tealAccent(context),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      _isScreenDimmed
+                                          ? 'Layar redup otomatis agar hemat baterai & tidak mati sendiri. Anda juga aman mengunci layar — proses AI tetap berjalan di latar belakang.'
+                                          : 'Layar dijaga tetap menyala. Anda juga aman mengunci layar — proses AI tetap berjalan di latar belakang.',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        height: 1.35,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              icon: Icon(
+                                _isScreenDimmed
+                                    ? Icons.brightness_high_rounded
+                                    : Icons.brightness_low_rounded,
+                                size: 17,
+                              ),
+                              label: Text(
+                                _isScreenDimmed
+                                    ? 'Terangkan Layar'
+                                    : 'Redupkan Layar',
+                              ),
+                              onPressed: _toggleScreenDim,
+                            ),
                           ],
                         ),
                       ),
